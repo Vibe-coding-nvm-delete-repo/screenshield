@@ -278,10 +278,11 @@ public final class ShieldViewModel: ObservableObject {
         refreshInFlight = true
         let snapSettings = settings.normalized()
         let selfPID = ProcessInfo.processInfo.processIdentifier
+        let screens = MacWindowInspector.captureScreenSnapshots()
         let insp = inspector
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let desktop = insp.captureDesktopSnapshot(includeBrowserTabs: true)
+            let desktop = insp.captureDesktopSnapshot(screens: screens, includeBrowserTabs: true)
             let entries = ActiveCatalogService.buildCatalog(snapshot: desktop, settings: snapSettings, selfPID: selfPID)
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -298,12 +299,13 @@ public final class ShieldViewModel: ObservableObject {
         guard !isSnoozed, !guardInFlight else { return }
         guardInFlight = true
         let snapSettings = settings.normalized()
+        let screens = MacWindowInspector.captureScreenSnapshots()
         let insp = inspector
         let engine = guardEngine
         let dock = dockShield
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let desktop = insp.captureDesktopSnapshot(includeBrowserTabs: true)
+            let desktop = insp.captureDesktopSnapshot(screens: screens, includeBrowserTabs: true)
             let eval = engine.evaluate(snapshot: desktop, settings: snapSettings, now: Date())
             dock.applyDockShield(shouldHide: eval.shouldHideDock)
 

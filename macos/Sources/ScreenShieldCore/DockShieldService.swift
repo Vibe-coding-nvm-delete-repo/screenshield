@@ -4,7 +4,7 @@ import Darwin
 /// Idempotent macOS Dock auto-hide service.
 /// Uses CoreDock (instant, zero-flash, zero-permission) via dlsym with System Events fallback,
 /// and ALWAYS restores the user's original Dock auto-hide preference when unshielded or exiting.
-public final class DockShieldService {
+public final class DockShieldService: @unchecked Sendable {
     private typealias CoreDockGetFn = @convention(c) () -> Bool
     private typealias CoreDockSetFn = @convention(c) (Bool) -> Int32
 

@@ -161,6 +161,37 @@ final class ScreenShieldCoreTests: XCTestCase {
         XCTAssertEqual(eval1.actions[0].effectiveAction, .alertOnly)
     }
 
+    func testStackedAboveSecondaryMonitorQuartzCoordinateConversion() {
+        // Primary MacBook screen: Cocoa frame (0, 0, 1728, 1117) -> Quartz (0, 0, 1728, 1117)
+        // External Studio Display stacked ABOVE primary:
+        // Cocoa visibleFrame (0, 1117, 2560, 1415) -> Quartz y = 1117 - (1117 + 1415) = -1415
+        let primaryQuartz = RectBox.fromCocoaGlobal(x: 0, y: 0, width: 1728, height: 1092, primaryScreenHeight: 1117)
+        let stackedAboveQuartz = RectBox.fromCocoaGlobal(x: 0, y: 1117, width: 2560, height: 1415, primaryScreenHeight: 1117)
+        XCTAssertEqual(primaryQuartz.y, 25, accuracy: 0.1)
+        XCTAssertEqual(stackedAboveQuartz.y, -1415, accuracy: 0.1)
+
+        let primary = ScreenSnapshot(name: "Built-in", isPrimary: true, visibleFrame: primaryQuartz)
+        let above = ScreenSnapshot(name: "Studio Display", isPrimary: false, visibleFrame: stackedAboveQuartz)
+
+        let engine = WindowGuardEngine(selfPID: 999)
+        var settings = AppSettings()
+        settings.onlyActWhenUpworkRunning = false
+        settings.nativeGuardAction = .moveToSecondaryMonitor
+        settings.protectedAppNames = ["Discord"]
+
+        // CGWindowListCopyWindowInfo reports a window on the upper display with negative Quartz Y
+        let onUpperDisplay = WindowSnapshot(
+            windowID: 77,
+            pid: 300,
+            appName: "Discord",
+            title: "Discord",
+            bounds: RectBox(x: 300, y: -1100, width: 900, height: 700)
+        )
+        let snap = DesktopSnapshot(windows: [onUpperDisplay], runningApps: [], screens: [primary, above])
+        let eval = engine.evaluate(snapshot: snap, settings: settings, now: Date())
+        XCTAssertTrue(eval.actions.isEmpty, "Window on vertically stacked secondary display (negative Quartz Y) must be recognized as already on secondary display.")
+    }
+
     func testCooldownSuppressesRepeatActionsUntilElapsed() {
         let engine = WindowGuardEngine(selfPID: 999)
         var settings = AppSettings()

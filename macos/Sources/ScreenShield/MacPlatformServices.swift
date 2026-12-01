@@ -20,10 +20,36 @@ public struct PermissionStatus: Equatable, Sendable {
     public let screenRecordingGranted: Bool
 }
 
-public final class MacWindowInspector {
+public final class MacWindowInspector: @unchecked Sendable {
     public init() {}
 
-    public func captureDesktopSnapshot(includeBrowserTabs: Bool = false) -> DesktopSnapshot {
+    /// Captures NSScreen.screens on the main actor and converts Cocoa bottom-left visibleFrames
+    /// into Quartz top-left global coordinates so they match CGWindowListCopyWindowInfo & AXPosition.
+    @MainActor
+    public static func captureScreenSnapshots() -> [ScreenSnapshot] {
+        let primaryHeight = Double(NSScreen.screens.first?.frame.height ?? 1080)
+        return NSScreen.screens.enumerated().map { idx, scr in
+            let f = scr.visibleFrame
+            let name = scr.localizedName.isEmpty ? "Display \(idx + 1)" : scr.localizedName
+            let quartzFrame = RectBox.fromCocoaGlobal(
+                x: Double(f.origin.x),
+                y: Double(f.origin.y),
+                width: Double(f.size.width),
+                height: Double(f.size.height),
+                primaryScreenHeight: primaryHeight
+            )
+            return ScreenSnapshot(
+                name: name,
+                isPrimary: idx == 0,
+                visibleFrame: quartzFrame
+            )
+        }
+    }
+
+    public func captureDesktopSnapshot(
+        screens: [ScreenSnapshot],
+        includeBrowserTabs: Bool = false
+    ) -> DesktopSnapshot {
         let running = NSWorkspace.shared.runningApplications.map { app in
             RunningAppSnapshot(
                 pid: app.processIdentifier,
@@ -108,16 +134,6 @@ public final class MacWindowInspector {
                     )
                 }
             }
-        }
-
-        let screens: [ScreenSnapshot] = NSScreen.screens.enumerated().map { idx, scr in
-            let f = scr.visibleFrame
-            let name = scr.localizedName.isEmpty ? "Display \(idx + 1)" : scr.localizedName
-            return ScreenSnapshot(
-                name: name,
-                isPrimary: idx == 0,
-                visibleFrame: RectBox(x: f.origin.x, y: f.origin.y, width: f.size.width, height: f.size.height)
-            )
         }
 
         return DesktopSnapshot(
@@ -222,12 +238,11 @@ public enum MacWindowActions {
 
         let w = windowBounds.width > 50 ? min(windowBounds.width, targetScreen.visibleFrame.width) : min(1100, targetScreen.visibleFrame.width)
         let h = windowBounds.height > 50 ? min(windowBounds.height, targetScreen.visibleFrame.height) : min(750, targetScreen.visibleFrame.height)
+        // targetScreen.visibleFrame is already in Quartz top-left coordinates (matching AXPosition).
         let targetX = targetScreen.visibleFrame.x + max(0, (targetScreen.visibleFrame.width - w) / 2.0)
-        // Convert Cocoa bottom-left Y to Quartz top-left Y for AXPosition
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 1080
-        let targetYQuartz = primaryHeight - (targetScreen.visibleFrame.y + targetScreen.visibleFrame.height) + max(0, (targetScreen.visibleFrame.height - h) / 2.0)
+        let targetY = targetScreen.visibleFrame.y + max(0, (targetScreen.visibleFrame.height - h) / 2.0)
 
-        var pos = CGPoint(x: targetX, y: targetYQuartz)
+        var pos = CGPoint(x: targetX, y: targetY)
         var size = CGSize(width: w, height: h)
         guard let posVal = AXValueCreate(.cgPoint, &pos),
               let sizeVal = AXValueCreate(.cgSize, &size) else {

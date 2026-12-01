@@ -29,6 +29,24 @@ public struct RectBox: Equatable, Codable, Sendable {
     public func contains(x px: Double, y py: Double) -> Bool {
         px >= x && px <= (x + width) && py >= y && py <= (y + height)
     }
+
+    /// Converts a Cocoa global rect (origin bottom-left of primary screen, Y up)
+    /// into Quartz global coordinates (origin top-left of primary screen, Y down)
+    /// matching CGWindowListCopyWindowInfo and AXPosition.
+    public static func fromCocoaGlobal(
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        primaryScreenHeight: Double
+    ) -> RectBox {
+        RectBox(
+            x: x,
+            y: primaryScreenHeight - (y + height),
+            width: width,
+            height: height
+        )
+    }
 }
 
 public struct BrowserTabSnapshot: Equatable, Sendable {

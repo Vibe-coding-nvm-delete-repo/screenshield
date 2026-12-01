@@ -4,3 +4,5 @@ obj/
 
 publish/
 publish-lite/
+macos/.build/
+macos/dist/

@@ -41,7 +41,7 @@ public struct GuardEvaluation: Equatable, Sendable {
     }
 }
 
-public final class WindowGuardEngine {
+public final class WindowGuardEngine: @unchecked Sendable {
     private let selfPID: Int32
     private var lastActionByWindowID: [UInt32: Date] = [:]
 
