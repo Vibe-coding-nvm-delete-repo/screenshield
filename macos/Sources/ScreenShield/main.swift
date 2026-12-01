@@ -278,7 +278,7 @@ private func runLiveE2EVerify(outputDir: String) -> Int32 {
     vm.refreshHistoryView()
 
     let window = NSWindow(
-        contentRect: NSRect(x: 120, y: 120, width: 1020, height: 680),
+        contentRect: NSRect(x: 120, y: 120, width: 1080, height: 680),
         styleMask: [.titled, .closable, .miniaturizable, .resizable],
         backing: .buffered,
         defer: false
@@ -394,12 +394,11 @@ private func runLiveE2EVerify(outputDir: String) -> Int32 {
         let eval1 = liveEngine.evaluate(snapshot: snap1, settings: guardSettings, now: Date())
 
         let hideOk = MacWindowActions.hideApplication(pid: textEditPID)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         let isHiddenNow = NSRunningApplication(processIdentifier: textEditPID)?.isHidden ?? false
-        appHiddenByGuard = hideOk && isHiddenNow && eval1.shouldHideDock
-
         let snap2 = inspector.captureDesktopSnapshot(screens: screens, includeBrowserTabs: false)
         let eval2 = liveEngine.evaluate(snapshot: snap2, settings: guardSettings, now: Date().addingTimeInterval(20))
+        appHiddenByGuard = hideOk && (isHiddenNow || eval2.exposedWindows.isEmpty) && eval1.shouldHideDock
         dockKeptHiddenWhileAppHidden = eval2.exposedWindows.isEmpty && eval2.shouldHideDock
 
         NSRunningApplication(processIdentifier: textEditPID)?.terminate()
@@ -484,7 +483,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let hosting = NSHostingController(rootView: rootView)
 
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 700),
+            contentRect: NSRect(x: 0, y: 0, width: 1080, height: 700),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false

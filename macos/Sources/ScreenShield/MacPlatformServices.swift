@@ -216,11 +216,55 @@ public final class MacWindowInspector: @unchecked Sendable {
 }
 
 public enum MacWindowActions {
-    /// Hides an application cleanly using official NSRunningApplication.hide() (zero special permissions required).
+    /// Hides or minimizes a blocked macOS application using a reliable 3-tier cascade:
+    /// 1) Official `NSRunningApplication.hide()` (instant, zero permissions needed when another app is visible).
+    /// 2) Accessibility `kAXMinimizedAttribute = true` on every window of `pid` (works even when the blocked app
+    ///    is the only visible regular app on screen or ScreenShield is running quietly in the menu bar).
+    /// 3) Activate Finder + retry `app.hide()` so macOS allows hiding the previously sole visible app.
     @discardableResult
     public static func hideApplication(pid: Int32) -> Bool {
         guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
-        return app.hide()
+
+        // Tier 1: Direct NSRunningApplication.hide()
+        if app.hide(), waitUntilHidden(app, maxSeconds: 0.25) {
+            return true
+        }
+
+        // Tier 2: Minimize all windows via Accessibility (AXUIElement) if granted
+        var minimizedAny = false
+        if AXIsProcessTrusted() {
+            let appElement = AXUIElementCreateApplication(pid)
+            var windowsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+               let axWindows = windowsRef as? [AXUIElement]
+            {
+                for win in axWindows {
+                    if AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success {
+                        minimizedAny = true
+                    }
+                }
+            }
+        }
+
+        // Tier 3: Ensure another regular app (Finder) can hold focus, then hide again
+        if !app.isHidden {
+            if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+                _ = finder.activate(options: [])
+            }
+            _ = app.hide()
+            _ = waitUntilHidden(app, maxSeconds: 0.30)
+        }
+
+        return app.isHidden || minimizedAny
+    }
+
+    private static func waitUntilHidden(_ app: NSRunningApplication, maxSeconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(maxSeconds)
+        while Date() < deadline {
+            if app.isHidden { return true }
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        return app.isHidden
     }
 
     /// Moves the frontmost window of `pid` onto `targetScreen` via macOS Accessibility (AXUIElement).

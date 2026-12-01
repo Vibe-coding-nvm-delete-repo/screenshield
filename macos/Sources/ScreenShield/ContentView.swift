@@ -454,29 +454,28 @@ public struct ContentView: View {
                         .disabled(vm.isCheckingUpdates)
                     }
 
-                    Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 10) {
+                    Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 10) {
                         GridRow {
-                            Toggle("Hide ScreenShield from screenshots", isOn: Binding(
+                            alignedToggle("Hide ScreenShield from screenshots", isOn: Binding(
                                 get: { vm.settings.excludeSelfFromCapture },
                                 set: { v in vm.updateSettings({ $0.excludeSelfFromCapture = v }, logTarget: "Hide ScreenShield", logDetail: v ? "On" : "Off") }
                             ))
-                            Toggle("Auto-hide macOS Dock when blocked open", isOn: Binding(
+                            alignedToggle("Auto-hide macOS Dock when blocked open", isOn: Binding(
                                 get: { vm.settings.alwaysHideDockWhenBlockedOpen },
                                 set: { v in vm.updateSettings({ $0.alwaysHideDockWhenBlockedOpen = v }, logTarget: "Auto-hide Dock", logDetail: v ? "On" : "Off") }
                             ))
                         }
                         GridRow {
-                            Toggle("Watch for blocked apps & sites", isOn: Binding(
+                            alignedToggle("Watch for blocked apps & sites", isOn: Binding(
                                 get: { vm.settings.nativeGuardEnabled },
                                 set: { v in vm.updateSettings({ $0.nativeGuardEnabled = v }, logTarget: "Watch Blocked", logDetail: v ? "On" : "Off") }
                             ))
-                            Toggle("Only protect while Upwork is running", isOn: Binding(
+                            alignedToggle("Only protect while Upwork is running", isOn: Binding(
                                 get: { vm.settings.onlyActWhenUpworkRunning },
                                 set: { v in vm.updateSettings({ $0.onlyActWhenUpworkRunning = v }, logTarget: "Only When Upwork", logDetail: v ? "On" : "Off") }
                             ))
                         }
                     }
-                    .toggleStyle(.switch)
                 }
 
                 // Card 2: Behavior, Shortcuts & macOS Permissions
@@ -507,26 +506,25 @@ public struct ContentView: View {
                         }
                     }
 
-                    Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 10) {
+                    Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 10) {
                         GridRow {
-                            Toggle("Keep running in menu bar when closed", isOn: Binding(
+                            alignedToggle("Keep running in menu bar when closed", isOn: Binding(
                                 get: { vm.settings.minimizeToMenuBarOnClose },
                                 set: { v in vm.updateSettings({ $0.minimizeToMenuBarOnClose = v }, logTarget: "Menu Bar Close", logDetail: v ? "On" : "Off") }
                             ))
-                            Toggle("Quick show/hide shortcut (Cmd + Shift + H)", isOn: Binding(
+                            alignedToggle("Quick show/hide shortcut (Cmd + Shift + H)", isOn: Binding(
                                 get: { vm.settings.enableGlobalHotkey },
                                 set: { v in vm.updateSettings({ $0.enableGlobalHotkey = v }, logTarget: "Global Hotkey", logDetail: v ? "On" : "Off") }
                             ))
                         }
                         GridRow {
-                            Toggle("Start quietly in menu bar at login", isOn: Binding(
+                            alignedToggle("Start quietly in menu bar at login", isOn: Binding(
                                 get: { vm.settings.runAtLogin },
                                 set: { v in vm.updateSettings({ $0.runAtLogin = v }, logTarget: "Login Item", logDetail: v ? "Enabled" : "Disabled") }
                             ))
-                            EmptyView()
+                            Color.clear.frame(height: 1)
                         }
                     }
-                    .toggleStyle(.switch)
 
                     Divider()
 
@@ -578,6 +576,18 @@ public struct ContentView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
         }
+    }
+
+    private func alignedToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 13))
+            Spacer(minLength: 12)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func settingsCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
