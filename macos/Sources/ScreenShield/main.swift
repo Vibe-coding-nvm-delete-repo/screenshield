@@ -145,6 +145,319 @@ private func runSelfTest() -> Int32 {
     return exitCode
 }
 
+@MainActor
+private func captureWindowPNG(window: NSWindow, to url: URL) -> Bool {
+    // Prefer real WindowServer capture (-l <windowNumber>) so we test actual macOS compositing;
+    // fall back to NSView bitmap display cache if -l is unavailable.
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    proc.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", url.path]
+    proc.standardOutput = FileHandle.nullDevice
+    proc.standardError = FileHandle.nullDevice
+    if (try? proc.run()) != nil {
+        proc.waitUntilExit()
+        if proc.terminationStatus == 0, FileManager.default.fileExists(atPath: url.path) {
+            return true
+        }
+    }
+
+    guard let contentView = window.contentView,
+          let rep = contentView.bitmapImageRepForCachingDisplay(in: contentView.bounds) else {
+        return false
+    }
+    contentView.cacheDisplay(in: contentView.bounds, to: rep)
+    guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+    do {
+        try png.write(to: url)
+        return true
+    } catch {
+        return false
+    }
+}
+
+@MainActor
+private func captureScreenRectPNG(quartzRect: CGRect, to url: URL) -> Bool {
+    let rx = Int(quartzRect.origin.x.rounded())
+    let ry = Int(quartzRect.origin.y.rounded())
+    let rw = max(16, Int(quartzRect.width.rounded()))
+    let rh = max(16, Int(quartzRect.height.rounded()))
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    proc.arguments = ["-x", "-R", "\(rx),\(ry),\(rw),\(rh)", url.path]
+    proc.standardOutput = FileHandle.nullDevice
+    proc.standardError = FileHandle.nullDevice
+    guard (try? proc.run()) != nil else { return false }
+    proc.waitUntilExit()
+    return proc.terminationStatus == 0 && FileManager.default.fileExists(atPath: url.path)
+}
+
+private func imagePixelDifferenceRatio(urlA: URL, urlB: URL) -> Double {
+    guard let imgA = NSImage(contentsOf: urlA)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+          let imgB = NSImage(contentsOf: urlB)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        return 0.0
+    }
+    let w = min(imgA.width, imgB.width)
+    let h = min(imgA.height, imgB.height)
+    guard w > 0, h > 0 else { return 0.0 }
+
+    let bpr = w * 4
+    var bufA = [UInt8](repeating: 0, count: h * bpr)
+    var bufB = [UInt8](repeating: 0, count: h * bpr)
+    let cs = CGColorSpaceCreateDeviceRGB()
+    let info = CGImageAlphaInfo.premultipliedLast.rawValue
+
+    guard let ctxA = CGContext(data: &bufA, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr, space: cs, bitmapInfo: info),
+          let ctxB = CGContext(data: &bufB, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr, space: cs, bitmapInfo: info) else {
+        return 0.0
+    }
+    ctxA.draw(imgA, in: CGRect(x: 0, y: 0, width: w, height: h))
+    ctxB.draw(imgB, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+    var changed = 0
+    let total = w * h
+    for i in stride(from: 0, to: bufA.count, by: 4) {
+        let dr = abs(Int(bufA[i]) - Int(bufB[i]))
+        let dg = abs(Int(bufA[i + 1]) - Int(bufB[i + 1]))
+        let db = abs(Int(bufA[i + 2]) - Int(bufB[i + 2]))
+        if dr > 10 || dg > 10 || db > 10 {
+            changed += 1
+        }
+    }
+    return Double(changed) / Double(total)
+}
+
+/// Comprehensive live macOS end-to-end verification (never touches live Application Support):
+/// 1) Real SwiftUI MainWindow + 5 tabs + Menu Bar NSStatusItem + Carbon Cmd+Shift+H hotkey
+/// 2) Real PNG screenshots of the rendered GUI + live `sharingType = .none` invisibility proof on MainWindow
+/// 3) Real macOS Dock auto-hide toggle & restore round-trip (`CoreDockGet/SetAutoHideEnabled`)
+/// 4) Real macOS app discovery + `NSRunningApplication.hide()` on live TextEdit + Dock-stays-hidden check
+/// 5) Real UpworkScreenshotWatcher live file write detection
+@MainActor
+private func runLiveE2EVerify(outputDir: String) -> Int32 {
+    let outURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+    try? FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
+
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+
+    var allPassed = true
+
+    // 1. Real GUI + ViewModel (isolated, zero touch to live Application Support)
+    var settings = AppSettings()
+    settings.protectedAppNames = ["Discord", "Slack"]
+    settings.blockedDomains = ["discord.com", "whatsapp.com"]
+    let memHistory = HistoryStore(fileURL: nil, loadExisting: false)
+    let fakeDock = DockShieldService(getState: { false }, setState: { _ in true })
+    let watcher = UpworkScreenshotWatcher(watchDirectories: [], startImmediately: false)
+    let vm = ShieldViewModel(
+        settings: settings,
+        persistSettings: false,
+        historyStore: memHistory,
+        dockShield: fakeDock,
+        screenshotWatcher: watcher,
+        startTimers: false
+    )
+
+    // Seed realistic data for visual inspection of all tabs
+    vm.upworkRunning = true
+    vm.dockShielded = true
+    vm.lastScreenshotText = "Last SS: just now (12:00:05)"
+    vm.allCatalogEntries = [
+        CatalogEntry(key: "Discord", displayName: "Discord", kind: .app, detail: "Discord — #general", isActiveNow: true, isBlocked: true),
+        CatalogEntry(key: "Google Chrome", displayName: "Google Chrome", kind: .app, detail: "Upwork — Work Diary", isActiveNow: true, isBlocked: false),
+        CatalogEntry(key: "Xcode", displayName: "Xcode", kind: .app, detail: "ScreenShield.xcodeproj", isActiveNow: true, isBlocked: false),
+        CatalogEntry(key: "whatsapp.com", displayName: "whatsapp.com", kind: .site, detail: "Google Chrome · WhatsApp Web", isActiveNow: true, isBlocked: true),
+        CatalogEntry(key: "github.com", displayName: "github.com", kind: .site, detail: "Safari · screenshield repo", isActiveNow: true, isBlocked: false),
+        CatalogEntry(key: "Slack", displayName: "Slack", kind: .app, detail: "Not currently open", isActiveNow: false, isBlocked: true)
+    ]
+    let now = Date()
+    memHistory.record(type: .screenshot, target: "Upwork", details: "SS #1 (shot_01.png) · Shield ACTIVE · Dock hidden · 0 blocked exposed", timestamp: now.addingTimeInterval(-30))
+    memHistory.record(type: .guardAction, target: "Discord", details: "Hiding blocked 'Discord' window while Upwork protection is active.", timestamp: now.addingTimeInterval(-95))
+    memHistory.record(type: .dock, target: "macOS Dock", details: "Auto-hidden (blocked app/site open)", timestamp: now.addingTimeInterval(-96))
+    memHistory.record(type: .blockAllow, target: "whatsapp.com", details: "Added custom domain to Blocked list", timestamp: now.addingTimeInterval(-300))
+    vm.refreshHistoryView()
+
+    let window = NSWindow(
+        contentRect: NSRect(x: 120, y: 120, width: 1020, height: 680),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        backing: .buffered,
+        defer: false
+    )
+    window.title = "ScreenShield"
+    window.contentViewController = NSHostingController(rootView: ContentView(vm: vm))
+    window.center()
+    vm.hostWindow = window
+
+    // Real Menu Bar NSStatusItem + real Carbon Cmd+Shift+H hotkey
+    let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    statusItem.button?.image = NSImage(systemSymbolName: "checkmark.shield.fill", accessibilityDescription: "ScreenShield")
+    let menuBarCreated = statusItem.button != nil
+
+    let hotKey = MacGlobalHotKey()
+    let hotkeyRegistered = hotKey.register {}
+    hotKey.unregister()
+
+    // Show window unshielded ONLY to capture GUI screenshots of tabs
+    _ = MacCaptureExclusion.apply(to: window, exclude: false)
+    window.makeKeyAndOrderFront(nil)
+    app.activate(ignoringOtherApps: true)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+
+    var capturedTabs: [String: Bool] = [:]
+    let tabCaptures: [(ShieldFilterTab, String)] = [
+        (.all, "01-all-apps.png"),
+        (.blocked, "02-blocked.png"),
+        (.history, "03-history.png"),
+        (.settings, "04-settings.png")
+    ]
+    for (tab, fileName) in tabCaptures {
+        vm.activeTab = tab
+        if tab == .history { vm.refreshHistoryView() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        capturedTabs[fileName] = captureWindowPNG(window: window, to: outURL.appendingPathComponent(fileName))
+    }
+
+    // 2. Real MainWindow capture-exclusion proof (compare screen rect visible vs sharingType = .none)
+    vm.activeTab = .all
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    let primaryHeight = NSScreen.screens.first?.frame.height ?? 1080
+    let wf = window.frame
+    let windowQuartzRect = CGRect(
+        x: wf.origin.x + 20,
+        y: primaryHeight - wf.maxY + 40,
+        width: max(200, wf.width - 40),
+        height: max(200, wf.height - 60)
+    )
+    let visibleRectURL = outURL.appendingPathComponent("05-mainwindow-visible.png")
+    let shieldedRectURL = outURL.appendingPathComponent("06-mainwindow-shielded-invisible.png")
+    let capturedVisibleRect = captureScreenRectPNG(quartzRect: windowQuartzRect, to: visibleRectURL)
+
+    let sharingApplied = MacCaptureExclusion.apply(to: window, exclude: true)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+    let capturedShieldedRect = captureScreenRectPNG(quartzRect: windowQuartzRect, to: shieldedRectURL)
+    let mainWindowDiffRatio = (capturedVisibleRect && capturedShieldedRect)
+        ? imagePixelDifferenceRatio(urlA: visibleRectURL, urlB: shieldedRectURL)
+        : 0.0
+    // When ScreenShield vanishes into the desktop wallpaper behind it, > 30% of pixels in its bounds change dramatically.
+    let mainWindowVanished = sharingApplied && window.sharingType == .none && window.isVisible && mainWindowDiffRatio > 0.30
+
+    window.orderOut(nil)
+    NSStatusBar.system.removeStatusItem(statusItem)
+    vm.shutdown()
+
+    // 3. Real macOS Dock Auto-Hide live round-trip test
+    let coreDockAvailable = DockShieldService.isCoreDockAvailable
+    let origDockState = DockShieldService.liveGetDockAutoHide()
+    let toggledOk = DockShieldService.liveSetDockAutoHide(!origDockState)
+    Thread.sleep(forTimeInterval: 0.25)
+    let readAfterToggle = DockShieldService.liveGetDockAutoHide()
+    let restoredOk = DockShieldService.liveSetDockAutoHide(origDockState)
+    Thread.sleep(forTimeInterval: 0.25)
+    let readAfterRestore = DockShieldService.liveGetDockAutoHide()
+    let dockRoundTripPassed = toggledOk && restoredOk && (readAfterToggle == !origDockState) && (readAfterRestore == origDockState)
+
+    // 4. Real macOS App Discovery + NSRunningApplication.hide() on live TextEdit
+    var appDiscovered = false
+    var appHiddenByGuard = false
+    var dockKeptHiddenWhileAppHidden = false
+    var textEditPID: Int32 = 0
+
+    let launchProc = Process()
+    launchProc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    launchProc.arguments = ["-a", "TextEdit"]
+    try? launchProc.run()
+    launchProc.waitUntilExit()
+
+    let waitDeadline = Date().addingTimeInterval(6.0)
+    while Date() < waitDeadline {
+        if let te = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.TextEdit" }) {
+            textEditPID = te.processIdentifier
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            break
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    }
+
+    if textEditPID > 0 {
+        let screens = MacWindowInspector.captureScreenSnapshots()
+        let inspector = MacWindowInspector()
+        let snap1 = inspector.captureDesktopSnapshot(screens: screens, includeBrowserTabs: false)
+        appDiscovered = snap1.runningApps.contains { $0.pid == textEditPID }
+
+        var guardSettings = AppSettings()
+        guardSettings.onlyActWhenUpworkRunning = false
+        guardSettings.nativeGuardAction = .autoMinimize
+        guardSettings.alwaysHideDockWhenBlockedOpen = true
+        guardSettings.protectedAppNames = ["TextEdit"]
+
+        let liveEngine = WindowGuardEngine(selfPID: ProcessInfo.processInfo.processIdentifier)
+        let eval1 = liveEngine.evaluate(snapshot: snap1, settings: guardSettings, now: Date())
+
+        let hideOk = MacWindowActions.hideApplication(pid: textEditPID)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        let isHiddenNow = NSRunningApplication(processIdentifier: textEditPID)?.isHidden ?? false
+        appHiddenByGuard = hideOk && isHiddenNow && eval1.shouldHideDock
+
+        let snap2 = inspector.captureDesktopSnapshot(screens: screens, includeBrowserTabs: false)
+        let eval2 = liveEngine.evaluate(snapshot: snap2, settings: guardSettings, now: Date().addingTimeInterval(20))
+        dockKeptHiddenWhileAppHidden = eval2.exposedWindows.isEmpty && eval2.shouldHideDock
+
+        NSRunningApplication(processIdentifier: textEditPID)?.terminate()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    }
+
+    // 5. Real UpworkScreenshotWatcher live file write test
+    let tmpWatchDir = FileManager.default.temporaryDirectory.appendingPathComponent("ss-e2e-upwork-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: tmpWatchDir, withIntermediateDirectories: true)
+    let liveWatcher = UpworkScreenshotWatcher(watchDirectories: [tmpWatchDir], debounce: 0.5, startImmediately: false)
+    let testPNG = tmpWatchDir.appendingPathComponent("upwork_ss_01.png")
+    try? Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: testPNG)
+    liveWatcher.scanOnce()
+    let watcherDetectedLive = liveWatcher.sessionScreenshotCount == 1 && liveWatcher.lastScreenshotAt != nil
+    liveWatcher.stop()
+    try? FileManager.default.removeItem(at: tmpWatchDir)
+
+    let allGuiShotsCaptured = capturedTabs.values.allSatisfy { $0 }
+    allPassed = menuBarCreated
+        && hotkeyRegistered
+        && allGuiShotsCaptured
+        && mainWindowVanished
+        && dockRoundTripPassed
+        && appDiscovered
+        && appHiddenByGuard
+        && dockKeptHiddenWhileAppHidden
+        && watcherDetectedLive
+
+    let report: [String: Any] = [
+        "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
+        "menuBarStatusItemCreated": menuBarCreated,
+        "globalHotkeyCmdShiftHRegistered": hotkeyRegistered,
+        "guiScreenshotsCaptured": capturedTabs,
+        "mainWindowSharingTypeNone": window.sharingType == .none,
+        "mainWindowPixelDiffVisibleVsShielded": (mainWindowDiffRatio * 1000).rounded() / 1000,
+        "mainWindowVanishedFromScreenshot": mainWindowVanished,
+        "dockCoreDockSymbolAvailable": coreDockAvailable,
+        "dockOriginalAutoHide": origDockState,
+        "dockAfterToggle": readAfterToggle,
+        "dockAfterRestore": readAfterRestore,
+        "dockRoundTripPassed": dockRoundTripPassed,
+        "liveAppDiscoveryTextEdit": appDiscovered,
+        "liveAppHideTextEditPassed": appHiddenByGuard,
+        "dockStayedHiddenWhileAppHidden": dockKeptHiddenWhileAppHidden,
+        "liveScreenshotWatcherPassed": watcherDetectedLive,
+        "overallE2EPass": allPassed
+    ]
+
+    if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]),
+       let json = String(data: data, encoding: .utf8)
+    {
+        try? data.write(to: outURL.appendingPathComponent("e2e-report.json"))
+        print(json)
+    }
+
+    return allPassed ? 0 : 1
+}
+
 // MARK: - AppDelegate (Window, Menu Bar, Global Hotkey, Signal-Safe Dock Restore)
 
 @MainActor
@@ -353,6 +666,12 @@ if cliArgs.contains("--smoke-test") {
 
 if cliArgs.contains("--self-test") {
     let code = MainActor.assumeIsolated { runSelfTest() }
+    exit(code)
+}
+
+if let idx = cliArgs.firstIndex(of: "--e2e-verify") {
+    let outDir = (idx + 1 < cliArgs.count) ? cliArgs[idx + 1] : "/tmp/screenshield-e2e"
+    let code = MainActor.assumeIsolated { runLiveE2EVerify(outputDir: outDir) }
     exit(code)
 }
 

@@ -83,6 +83,11 @@ public final class DockShieldService: @unchecked Sendable {
         currentlyShielded = false
     }
 
+    public static var isCoreDockAvailable: Bool {
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CoreDockGetAutoHideEnabled") != nil
+            && dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CoreDockSetAutoHideEnabled") != nil
+    }
+
     public static func liveGetDockAutoHide() -> Bool {
         if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CoreDockGetAutoHideEnabled") {
             let fn = unsafeBitCast(sym, to: CoreDockGetFn.self)

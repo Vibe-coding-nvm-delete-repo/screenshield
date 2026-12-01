@@ -539,7 +539,8 @@ public final class MacGlobalHotKey {
         unregister()
     }
 
-    public func register(onTrigger: @escaping () -> Void) {
+    @discardableResult
+    public func register(onTrigger: @escaping () -> Void) -> Bool {
         unregister()
         self.onTrigger = onTrigger
         Self.activeInstance = self
@@ -556,7 +557,7 @@ public final class MacGlobalHotKey {
             return noErr
         }
 
-        InstallEventHandler(
+        let handlerStatus = InstallEventHandler(
             GetApplicationEventTarget(),
             callback,
             1,
@@ -567,7 +568,7 @@ public final class MacGlobalHotKey {
 
         let hotKeyID = EventHotKeyID(signature: OSType(0x53534844), id: 1) // 'SSHD'
         // kVK_ANSI_H = 0x04
-        RegisterEventHotKey(
+        let regStatus = RegisterEventHotKey(
             UInt32(kVK_ANSI_H),
             UInt32(cmdKey | shiftKey),
             hotKeyID,
@@ -575,6 +576,7 @@ public final class MacGlobalHotKey {
             0,
             &hotKeyRef
         )
+        return handlerStatus == noErr && regStatus == noErr
     }
 
     public func unregister() {

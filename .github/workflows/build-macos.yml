@@ -41,6 +41,13 @@ jobs:
             macos/dist/ScreenShield-macOS.dmg
             macos/dist/ScreenShield-macOS.zip
 
+      - name: Upload real macOS E2E screenshots & report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScreenShield-macOS-E2E-Proof
+          path: macos/dist/e2e-proof/
+
       - name: Attach macOS DMG & ZIP to GitHub Release (if release_tag provided)
         if: ${{ inputs.release_tag != '' }}
         env:

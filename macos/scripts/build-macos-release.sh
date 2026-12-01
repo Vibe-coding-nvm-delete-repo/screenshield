@@ -196,6 +196,33 @@ ln -s /Applications "$DMG_STAGING/Applications"
 hdiutil create -volname "ScreenShield" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_PATH"
 rm -rf "$DMG_STAGING" "$DIST_DIR/ScreenShield.icns"
 
-echo "=== 8. Final macOS artifacts & SHA-256 ==="
-ls -lh "$ZIP_PATH" "$DMG_PATH"
+echo "=== 8. Mounting ScreenShield-macOS.dmg & running live macOS E2E verification ==="
+MOUNT_DIR="$DIST_DIR/dmg-mount"
+EXTRACT_DIR="$DIST_DIR/dmg-extracted"
+E2E_DIR="$DIST_DIR/e2e-proof"
+mkdir -p "$MOUNT_DIR" "$EXTRACT_DIR" "$E2E_DIR"
+
+hdiutil attach "$DMG_PATH" -mountpoint "$MOUNT_DIR" -nobrowse -readonly
+trap 'hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true' EXIT
+
+if [[ ! -L "$MOUNT_DIR/Applications" ]]; then
+  echo "ERROR: DMG is missing /Applications symlink"
+  exit 1
+fi
+
+cp -R "$MOUNT_DIR/$APP_NAME.app" "$EXTRACT_DIR/$APP_NAME.app"
+hdiutil detach "$MOUNT_DIR" -force
+trap - EXIT
+
+codesign --verify --deep --strict --verbose=2 "$EXTRACT_DIR/$APP_NAME.app"
+"$EXTRACT_DIR/$APP_NAME.app/Contents/MacOS/$APP_NAME" --e2e-verify "$E2E_DIR"
+
+if [[ "$HAD_SUPPORT_BEFORE" -eq 0 && -d "$APP_SUPPORT_DIR" ]]; then
+  echo "ERROR: --e2e-verify created live Application Support files!"
+  exit 1
+fi
+rm -rf "$MOUNT_DIR" "$EXTRACT_DIR"
+
+echo "=== 9. Final macOS artifacts & SHA-256 ==="
+ls -lh "$ZIP_PATH" "$DMG_PATH" "$E2E_DIR"
 shasum -a 256 "$ZIP_PATH" "$DMG_PATH"
