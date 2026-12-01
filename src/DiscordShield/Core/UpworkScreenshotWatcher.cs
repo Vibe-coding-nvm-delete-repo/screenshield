@@ -88,9 +88,9 @@ public sealed class UpworkScreenshotWatcher : IUpworkScreenshotWatcher
     {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        // IncludeSubdirectories = true covers nested folders like Local\Upwork\Upwork automatically.
         return
         [
-            Path.Combine(local, "Upwork", "Upwork"),
             Path.Combine(local, "Upwork"),
             Path.Combine(roaming, "Upwork")
         ];
@@ -105,7 +105,7 @@ public sealed class UpworkScreenshotWatcher : IUpworkScreenshotWatcher
         }
 
         TimeSpan elapsed = now - last.Value;
-        if (elapsed.TotalSeconds < 45)
+        if (elapsed.TotalSeconds < 60)
         {
             return $"Last SS: just now ({last.Value.LocalDateTime:HH:mm:ss})";
         }

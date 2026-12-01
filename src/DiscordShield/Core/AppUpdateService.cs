@@ -13,7 +13,8 @@ public sealed record UpdateCheckResult(
     string? RemoteHashShort,
     string? DownloadUrl,
     string AssetName,
-    string Message);
+    string Message,
+    string? RemoteHashFull = null);
 
 internal sealed class GitHubReleaseDto
 {
@@ -47,18 +48,18 @@ public interface IAppUpdateService
 {
     string CurrentVersion { get; }
     Task<UpdateCheckResult> CheckForUpdateAsync(CancellationToken ct = default);
-    Task<bool> DownloadAndApplyUpdateAsync(string downloadUrl, CancellationToken ct = default);
+    Task<bool> DownloadAndApplyUpdateAsync(string downloadUrl, string? expectedSha256 = null, CancellationToken ct = default);
 }
 
 /// <summary>
 /// Lightweight, zero-overhead GitHub Releases update checker & hot-swapper.
-/// Auto-detects whether the user is running the Lite (< 5 MB) or Full self-contained binary
-/// and compares SHA-256 against the live v2.1.0 release asset digest.
+/// Auto-detects whether the user is running the Lite (&lt; 5 MB) or Full self-contained binary
+/// and compares SHA-256 against the latest GitHub release asset digest.
 /// </summary>
 public sealed class AppUpdateService : IAppUpdateService
 {
-    public const string AppVersion = "v2.1.0";
-    public const string DefaultReleaseApiUrl = "https://api.github.com/repos/Vibe-coding-nvm-delete-repo/screenshield/releases/tags/v2.1.0";
+    public const string AppVersion = "v2.1.1";
+    public const string DefaultReleaseApiUrl = "https://api.github.com/repos/Vibe-coding-nvm-delete-repo/screenshield/releases/latest";
 
     private static readonly Lazy<HttpClient> SharedHttp = new(() =>
     {
@@ -108,8 +109,8 @@ public sealed class AppUpdateService : IAppUpdateService
             {
                 bool differs = !string.Equals(localHash, remoteHash, StringComparison.OrdinalIgnoreCase);
                 return differs
-                    ? new UpdateCheckResult(true, localShort, remoteShort, asset.BrowserDownloadUrl, assetName, $"New build available ({remoteShort}, current {localShort}).")
-                    : new UpdateCheckResult(false, localShort, remoteShort, asset.BrowserDownloadUrl, assetName, $"You're on the latest build ({localShort}).");
+                    ? new UpdateCheckResult(true, localShort, remoteShort, asset.BrowserDownloadUrl, assetName, $"New build available ({remoteShort}, current {localShort}).", remoteHash)
+                    : new UpdateCheckResult(false, localShort, remoteShort, asset.BrowserDownloadUrl, assetName, $"You're on the latest build ({localShort}).", remoteHash);
             }
 
             if (asset.UpdatedAt.HasValue && !string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
@@ -117,11 +118,11 @@ public sealed class AppUpdateService : IAppUpdateService
                 DateTimeOffset localUtc = File.GetLastWriteTimeUtc(exePath);
                 bool newer = asset.UpdatedAt.Value > localUtc.AddMinutes(2);
                 return newer
-                    ? new UpdateCheckResult(true, localShort, remoteShort, asset.BrowserDownloadUrl, assetName, "A newer ScreenShield build is available.")
-                    : new UpdateCheckResult(false, localShort, remoteShort, asset.BrowserDownloadUrl, assetName, $"You're on the latest build ({AppVersion}).");
+                    ? new UpdateCheckResult(true, localShort, remoteShort, asset.BrowserDownloadUrl, assetName, "A newer ScreenShield build is available.", remoteHash)
+                    : new UpdateCheckResult(false, localShort, remoteShort, asset.BrowserDownloadUrl, assetName, $"You're on the latest build ({AppVersion}).", remoteHash);
             }
 
-            return new UpdateCheckResult(false, localShort, remoteShort, asset.BrowserDownloadUrl, assetName, $"Up to date ({AppVersion}).");
+            return new UpdateCheckResult(false, localShort, remoteShort, asset.BrowserDownloadUrl, assetName, $"Up to date ({AppVersion}).", remoteHash);
         }
         catch (Exception ex)
         {
@@ -129,7 +130,7 @@ public sealed class AppUpdateService : IAppUpdateService
         }
     }
 
-    public async Task<bool> DownloadAndApplyUpdateAsync(string downloadUrl, CancellationToken ct = default)
+    public async Task<bool> DownloadAndApplyUpdateAsync(string downloadUrl, string? expectedSha256 = null, CancellationToken ct = default)
     {
         string? exePath = _getLocalExePath();
         if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath)) return false;
@@ -154,20 +155,17 @@ public sealed class AppUpdateService : IAppUpdateService
             }
         }
 
+        string actualSha = ComputeSha256Hex(stagedPath);
+        string expectedNorm = ParseSha256Digest(expectedSha256);
+        if (!string.IsNullOrEmpty(expectedNorm)
+            && !string.Equals(actualSha, expectedNorm, StringComparison.OrdinalIgnoreCase))
+        {
+            try { File.Delete(stagedPath); } catch { }
+            return false;
+        }
+
         string swapScript = Path.Combine(Path.GetTempPath(), $"screenshield-swap-{Environment.ProcessId}.cmd");
-        int pid = Environment.ProcessId;
-        string script = $"""
-            @echo off
-            :wait
-            tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul
-            if not errorlevel 1 (
-                timeout /t 1 /nobreak >nul
-                goto wait
-            )
-            move /y "{stagedPath}" "{exePath}" >nul
-            start "" "{exePath}"
-            del "%~f0"
-            """;
+        string script = BuildSwapScript(Environment.ProcessId, stagedPath, exePath, actualSha);
         await File.WriteAllTextAsync(swapScript, script, ct).ConfigureAwait(false);
 
         Process.Start(new ProcessStartInfo
@@ -180,6 +178,43 @@ public sealed class AppUpdateService : IAppUpdateService
         });
 
         return true;
+    }
+
+    public static string BuildSwapScript(int pid, string stagedPath, string exePath, string? newSha256Hex = null)
+    {
+        string exeDir = Path.GetDirectoryName(exePath) ?? string.Empty;
+        string shaFile = string.IsNullOrEmpty(exeDir) ? string.Empty : Path.Combine(exeDir, "sha256");
+        string updateShaBlock = !string.IsNullOrWhiteSpace(newSha256Hex) && !string.IsNullOrWhiteSpace(shaFile)
+            ? $"if exist \"{shaFile}\" (\r\n    > \"{shaFile}\" echo {newSha256Hex.ToUpperInvariant()}\r\n)"
+            : string.Empty;
+
+        return $"""
+            @echo off
+            setlocal enabledelayedexpansion
+            set /a waits=0
+            :wait
+            tasklist /FI "PID eq {pid}" /NH /FO CSV 2>nul | find /I ",""{pid}""," >nul
+            if not errorlevel 1 (
+                set /a waits+=1
+                if !waits! LSS 30 (
+                    ping 127.0.0.1 -n 2 >nul
+                    goto wait
+                )
+            )
+            set /a tries=0
+            :swap
+            move /y "{stagedPath}" "{exePath}" >nul 2>&1
+            if errorlevel 1 (
+                set /a tries+=1
+                if !tries! LSS 10 (
+                    ping 127.0.0.1 -n 2 >nul
+                    goto swap
+                )
+            )
+            {updateShaBlock}
+            start "" "{exePath}"
+            del "%~f0"
+            """;
     }
 
     public static bool IsLiteBinary(string? exePath)

@@ -251,6 +251,19 @@ public static class ActiveCatalogService
         return changed;
     }
 
+    private static readonly HashSet<string> NonDomainFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "md",
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "mp4", "mp3", "mov", "wav",
+        "zip", "rar", "7z", "tar", "gz", "exe", "dll", "msi", "ps1", "bat", "cmd",
+        "cs", "js", "ts", "jsx", "tsx", "py", "json", "xml", "yml", "yaml", "html", "css", "sql", "log"
+    };
+
+    private static readonly HashSet<string> GenericAppSubdomains = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "www", "web", "app", "m", "mobile", "ptb", "canary", "chat", "my"
+    };
+
     public static string ExtractSiteKeyFromTitle(string rawTitle)
     {
         if (string.IsNullOrWhiteSpace(rawTitle))
@@ -275,31 +288,28 @@ public static class ActiveCatalogService
             return string.Empty;
         }
 
-        // Check for explicit domain in title (e.g. "discord.com" or "github.com")
-        foreach (string token in cleaned.Split([' ', '|', '-', '—', '/', '(', ')'], StringSplitOptions.RemoveEmptyEntries))
+        // Check for a genuine explicit domain in title (e.g. "discord.com" or "github.com"),
+        // strictly rejecting version numbers (v2.1.0, 12.0), prices ($19.99), and filenames (report.pdf).
+        foreach (string token in cleaned.Split([' ', '|', '-', '—', '/', '(', ')', '[', ']', ',', ';'], StringSplitOptions.RemoveEmptyEntries))
         {
-            if (token.Contains('.') && token.Length >= 4 && !token.StartsWith('.') && !token.EndsWith('.'))
+            if (TryParseExplicitDomainToken(token, out string dom))
             {
-                string dom = AppSettings.NormalizeDomainKey(token);
-                if (!string.IsNullOrWhiteSpace(dom) && dom.Contains('.'))
-                {
-                    return dom;
-                }
+                return dom;
             }
         }
 
         // Map well-known web app titles cleanly to canonical domains
         string lower = cleaned.ToLowerInvariant();
-        if (lower.Contains("discord")) return "discord.com";
-        if (lower.Contains("whatsapp")) return "whatsapp.com";
-        if (lower.Contains("gmail") || lower.Contains("google mail")) return "mail.google.com";
-        if (lower.Contains("slack")) return "slack.com";
-        if (lower.Contains("instagram")) return "instagram.com";
-        if (lower.Contains("facebook") || lower.Contains("messenger")) return "facebook.com";
-        if (lower.Contains("youtube")) return "youtube.com";
-        if (lower.Contains("chatgpt")) return "chatgpt.com";
-        if (lower.Contains("reddit")) return "reddit.com";
-        if (lower.Contains("spotify")) return "spotify.com";
+        if (ContainsWord(lower, "discord")) return "discord.com";
+        if (ContainsWord(lower, "whatsapp")) return "whatsapp.com";
+        if (ContainsWord(lower, "gmail") || lower.Contains("google mail", StringComparison.Ordinal)) return "mail.google.com";
+        if (ContainsWord(lower, "slack")) return "slack.com";
+        if (ContainsWord(lower, "instagram")) return "instagram.com";
+        if (ContainsWord(lower, "facebook") || ContainsWord(lower, "messenger")) return "facebook.com";
+        if (ContainsWord(lower, "youtube")) return "youtube.com";
+        if (ContainsWord(lower, "chatgpt")) return "chatgpt.com";
+        if (ContainsWord(lower, "reddit")) return "reddit.com";
+        if (ContainsWord(lower, "spotify")) return "spotify.com";
 
         // Fall back to concise site label (last segment after " - " or " | ")
         string[] parts = cleaned.Split([" - ", " | ", " — "], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -326,16 +336,116 @@ public static class ActiveCatalogService
                 return true;
             }
 
-            // Also match root brand name (e.g. "discord" from "discord.com")
-            int dot = domain.IndexOf('.');
-            if (dot >= 4)
+            // Derive brand stem safely:
+            // - 2-label domain (discord.com) -> "discord"
+            // - 3+ label domain with generic app prefix (web.whatsapp.com, app.slack.com) -> "whatsapp", "slack"
+            // - Multi-service subdomains (mail.google.com, docs.google.com) -> NO loose "mail"/"docs" stem
+            //   (matched accurately via exact/extracted domain instead, preventing false positives on "Email" / "React Docs").
+            string? stem = ExtractBrandStem(domain);
+            if (!string.IsNullOrEmpty(stem) && ContainsWord(windowTitle, stem))
             {
-                string stem = domain[..dot];
-                if (windowTitle.Contains(stem, StringComparison.OrdinalIgnoreCase))
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryParseExplicitDomainToken(string rawToken, out string domain)
+    {
+        domain = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawToken) || rawToken.Length < 4 || !rawToken.Contains('.'))
+        {
+            return false;
+        }
+
+        string candidate = AppSettings.NormalizeDomainKey(rawToken);
+        if (string.IsNullOrWhiteSpace(candidate) || !candidate.Contains('.'))
+        {
+            return false;
+        }
+
+        string[] labels = candidate.Split('.');
+        if (labels.Length < 2)
+        {
+            return false;
+        }
+
+        string tld = labels[^1];
+        if (tld.Length < 2 || tld.Length > 12 || NonDomainFileExtensions.Contains(tld))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < tld.Length; i++)
+        {
+            if (tld[i] is < 'a' or > 'z')
+            {
+                return false;
+            }
+        }
+
+        for (int i = 0; i < labels.Length; i++)
+        {
+            string lbl = labels[i];
+            if (lbl.Length == 0 || lbl.StartsWith('-') || lbl.EndsWith('-'))
+            {
+                return false;
+            }
+
+            for (int c = 0; c < lbl.Length; c++)
+            {
+                char ch = lbl[c];
+                bool ok = (ch is >= 'a' and <= 'z') || (ch is >= '0' and <= '9') || ch == '-';
+                if (!ok)
                 {
-                    return true;
+                    return false;
                 }
             }
+        }
+
+        domain = candidate;
+        return true;
+    }
+
+    private static string? ExtractBrandStem(string domain)
+    {
+        string[] labels = domain.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (labels.Length == 2)
+        {
+            return labels[0].Length >= 4 ? labels[0] : null;
+        }
+
+        if (labels.Length >= 3 && GenericAppSubdomains.Contains(labels[0]))
+        {
+            // e.g. web.whatsapp.com -> whatsapp, app.slack.com -> slack
+            string brand = labels[1];
+            return brand.Length >= 4 ? brand : null;
+        }
+
+        return null;
+    }
+
+    private static bool ContainsWord(string text, string word)
+    {
+        int start = 0;
+        while (start <= text.Length - word.Length)
+        {
+            int idx = text.IndexOf(word, start, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            bool leftOk = idx == 0 || !char.IsLetterOrDigit(text[idx - 1]);
+            int end = idx + word.Length;
+            bool rightOk = end >= text.Length || !char.IsLetterOrDigit(text[end]);
+            if (leftOk && rightOk)
+            {
+                return true;
+            }
+
+            start = idx + 1;
         }
 
         return false;

@@ -271,14 +271,17 @@ public sealed class WindowGuardEngine
         }
 
         List<WindowSnapshot>? exposedList = null;
+        bool anyBlockedOnTaskbar = false;
         for (int i = 0; i < windows.Count; i++)
         {
             WindowSnapshot w = windows[i];
-            if (w.ProcessId == _selfProcessId
-                || !w.IsVisible
-                || w.IsMinimized
-                || w.Bounds.Width <= 50
-                || w.Bounds.Height <= 50)
+            if (w.ProcessId == _selfProcessId || !w.IsVisible)
+            {
+                continue;
+            }
+
+            bool isSizeable = w.Bounds.Width > 50 && w.Bounds.Height > 50;
+            if (!w.IsMinimized && !isSizeable)
             {
                 continue;
             }
@@ -288,7 +291,16 @@ public sealed class WindowGuardEngine
                     && ActiveCatalogService.BrowserProcesses.Contains(w.ProcessName)
                     && ActiveCatalogService.MatchesBlockedSite(w.Title, blockedDomains));
 
-            if (isBlocked)
+            if (!isBlocked)
+            {
+                continue;
+            }
+
+            // Both visible desktop windows and minimized windows (IsIconic=true, iconic rect ~160x28)
+            // still show an icon button on the Windows taskbar.
+            anyBlockedOnTaskbar = true;
+
+            if (!w.IsMinimized && isSizeable)
             {
                 exposedList ??= new List<WindowSnapshot>(4);
                 exposedList.Add(w);
@@ -307,7 +319,7 @@ public sealed class WindowGuardEngine
                 ShouldHideTaskbar: false);
         }
 
-        if (exposed.Count == 0)
+        if (exposed.Count == 0 && !anyBlockedOnTaskbar)
         {
             string msg = upworkRunning
                 ? "Clear: Upwork active, no blocked apps or sites open."
@@ -317,15 +329,27 @@ public sealed class WindowGuardEngine
 
         if (settings.OnlyActWhenUpworkRunning && !upworkRunning)
         {
+            string standbyMsg = exposed.Count > 0
+                ? $"Standby: {exposed.Count} blocked item(s) open, Upwork is off."
+                : "Standby: Blocked item(s) minimized, Upwork is off.";
             return new GuardEvaluation(
                 false,
                 exposed,
                 Array.Empty<GuardActionItem>(),
-                $"Standby: {exposed.Count} blocked item(s) open, Upwork is off.",
+                standbyMsg,
                 ShouldHideTaskbar: false);
         }
 
-        bool shouldHideTaskbar = settings.AlwaysHideTaskbarWhenBlockedOpen;
+        bool shouldHideTaskbar = settings.AlwaysHideTaskbarWhenBlockedOpen && anyBlockedOnTaskbar;
+
+        if (exposed.Count == 0)
+        {
+            string minimizedMsg = upworkRunning
+                ? "Protected: Blocked item(s) minimized; taskbar shield active."
+                : "Protected: Blocked item(s) minimized.";
+            return new GuardEvaluation(upworkRunning, exposed, Array.Empty<GuardActionItem>(), minimizedMsg, shouldHideTaskbar);
+        }
+
         ScreenSnapshot? secondaryScreen = null;
         for (int i = 0; i < screens.Count; i++)
         {
@@ -338,6 +362,12 @@ public sealed class WindowGuardEngine
 
         List<GuardActionItem>? actionsList = null;
         var cooldown = TimeSpan.FromSeconds(Math.Max(1, settings.GuardCooldownSeconds));
+
+        // Lazily prune expired handles so long-running sessions don't accumulate stale HWNDs.
+        if (_lastActionByHandle.Count > 32)
+        {
+            PruneExpiredCooldowns(now, cooldown);
+        }
 
         for (int i = 0; i < exposed.Count; i++)
         {
@@ -361,7 +391,7 @@ public sealed class WindowGuardEngine
                     continue;
                 }
 
-                if (IsWindowMostlyOnScreen(win.Bounds, secondaryScreen.WorkingArea))
+                if (IsWindowOnAnySecondaryScreen(win.Bounds, screens))
                 {
                     continue;
                 }
@@ -394,6 +424,40 @@ public sealed class WindowGuardEngine
             : $"Blocked window(s) detected ({exposed.Count}); within cooldown or already on secondary monitor.";
 
         return new GuardEvaluation(upworkRunning, exposed, actions, summary, shouldHideTaskbar);
+    }
+
+    private void PruneExpiredCooldowns(DateTimeOffset now, TimeSpan cooldown)
+    {
+        List<IntPtr>? expired = null;
+        foreach (KeyValuePair<IntPtr, DateTimeOffset> kv in _lastActionByHandle)
+        {
+            if ((now - kv.Value) >= cooldown)
+            {
+                expired ??= new List<IntPtr>(16);
+                expired.Add(kv.Key);
+            }
+        }
+
+        if (expired is not null)
+        {
+            for (int i = 0; i < expired.Count; i++)
+            {
+                _lastActionByHandle.Remove(expired[i]);
+            }
+        }
+    }
+
+    private static bool IsWindowOnAnySecondaryScreen(Rectangle windowBounds, IReadOnlyList<ScreenSnapshot> screens)
+    {
+        for (int i = 0; i < screens.Count; i++)
+        {
+            if (!screens[i].IsPrimary && IsWindowMostlyOnScreen(windowBounds, screens[i].WorkingArea))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool ContainsIgnoreCase(List<string> list, string value)

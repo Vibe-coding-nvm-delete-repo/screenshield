@@ -80,6 +80,23 @@ public sealed class AppSettings
         return this;
     }
 
+    public AppSettings Clone() => new()
+    {
+        ExcludeWrapperFromCapture = ExcludeWrapperFromCapture,
+        DiscordUrl = DiscordUrl,
+        NativeGuardEnabled = NativeGuardEnabled,
+        NativeGuardAction = NativeGuardAction,
+        OnlyActWhenUpworkRunning = OnlyActWhenUpworkRunning,
+        AlwaysHideTaskbarWhenBlockedOpen = AlwaysHideTaskbarWhenBlockedOpen,
+        ProtectedProcessNames = [.. ProtectedProcessNames],
+        BlockedDomains = [.. BlockedDomains],
+        UpworkProcessNames = [.. UpworkProcessNames],
+        MinimizeToTrayOnClose = MinimizeToTrayOnClose,
+        EnableGlobalHotkey = EnableGlobalHotkey,
+        RunAtWindowsStartup = RunAtWindowsStartup,
+        GuardCooldownSeconds = GuardCooldownSeconds
+    };
+
     public static bool IsValidHttpsUrl(string? url)
     {
         if (string.IsNullOrWhiteSpace(url))

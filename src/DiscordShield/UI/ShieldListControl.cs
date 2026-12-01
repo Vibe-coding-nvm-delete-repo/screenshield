@@ -120,6 +120,7 @@ public sealed class ShieldListControl : Control
     private int ViewportHeight => Math.Max(1, Height - (OuterPad * 2));
     private int TotalContentHeight => _items.Count * RowHeight;
     private int MaxScroll => Math.Max(0, TotalContentHeight - ViewportHeight);
+    private int SwitchHitLeft => Width - SwitchZoneWidth - (MaxScroll > 0 ? 14 : 4);
 
     private void ClampScroll()
     {
@@ -171,7 +172,7 @@ public sealed class ShieldListControl : Control
         }
 
         int idx = RowIndexAtY(e.Y);
-        bool onSwitch = idx >= 0 && e.X >= Width - SwitchZoneWidth - (MaxScroll > 0 ? 12 : 0);
+        bool onSwitch = idx >= 0 && e.X >= SwitchHitLeft;
         bool onCheck = idx >= 0 && e.X <= CheckboxZoneWidth + OuterPad;
 
         Cursor = (onSwitch || onCheck || idx >= 0) ? Cursors.Hand : Cursors.Default;
@@ -218,9 +219,8 @@ public sealed class ShieldListControl : Control
 
         _focusedIndex = idx;
         CatalogEntry entry = _items[idx];
-        int rightMargin = MaxScroll > 0 ? 14 : 4;
 
-        if (e.X >= Width - SwitchZoneWidth - rightMargin)
+        if (e.X >= SwitchHitLeft)
         {
             // 1-click inline Block / Allow switch
             ItemToggleRequested?.Invoke(entry);
@@ -250,8 +250,7 @@ public sealed class ShieldListControl : Control
         if (idx < 0) return;
 
         // Avoid double-triggering if user double-clicked directly on the toggle switch or checkbox
-        int rightMargin = MaxScroll > 0 ? 14 : 4;
-        if (e.X >= Width - SwitchZoneWidth - rightMargin || e.X <= CheckboxZoneWidth + OuterPad) return;
+        if (e.X >= SwitchHitLeft || e.X <= CheckboxZoneWidth + OuterPad) return;
 
         ItemToggleRequested?.Invoke(_items[idx]);
     }

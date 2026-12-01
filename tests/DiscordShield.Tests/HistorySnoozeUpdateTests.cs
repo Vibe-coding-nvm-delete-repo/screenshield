@@ -133,7 +133,8 @@ public sealed class HistorySnoozeUpdateTests
                     taskbarShield: new TaskbarShieldService(() => false, _ => true),
                     initialPalette: DesignTokens.Dark,
                     autoRefreshOnShow: false,
-                    historyStore: history);
+                    historyStore: history,
+                    persistSettings: false);
                 form.CreateControl();
 
                 Assert.False(form.IsSnoozed);

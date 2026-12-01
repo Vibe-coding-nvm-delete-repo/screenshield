@@ -58,7 +58,7 @@ public sealed class HistoryStore : IDisposable
     private readonly int _maxEntries;
     private readonly object _gate = new();
     private readonly List<HistoryEntry> _entries = [];
-    private readonly SemaphoreSlim _ioLock = new(1, 1);
+    private Task _pendingIo = Task.CompletedTask;
     private bool _disposed;
 
     public event Action<HistoryEntry>? EntryRecorded;
@@ -102,17 +102,13 @@ public sealed class HistoryStore : IDisposable
                 _entries.RemoveRange(0, removeCount);
                 needsCompaction = true;
             }
-        }
 
-        if (!string.IsNullOrWhiteSpace(_filePath) && !_disposed)
-        {
-            if (needsCompaction)
+            if (!string.IsNullOrWhiteSpace(_filePath) && !_disposed)
             {
-                _ = RewriteFileAsync();
-            }
-            else
-            {
-                _ = AppendLineAsync(entry);
+                Task prev = _pendingIo;
+                _pendingIo = needsCompaction
+                    ? QueueRewriteAfterAsync(prev)
+                    : QueueAppendAfterAsync(prev, entry);
             }
         }
 
@@ -175,19 +171,18 @@ public sealed class HistoryStore : IDisposable
         lock (_gate)
         {
             _entries.Clear();
-        }
-
-        if (!string.IsNullOrWhiteSpace(_filePath) && !_disposed)
-        {
-            _ = RewriteFileAsync();
+            if (!string.IsNullOrWhiteSpace(_filePath) && !_disposed)
+            {
+                _pendingIo = QueueRewriteAfterAsync(_pendingIo);
+            }
         }
     }
 
-    public async Task FlushAsync()
+    public Task FlushAsync()
     {
-        if (_disposed) return;
-        await _ioLock.WaitAsync().ConfigureAwait(false);
-        _ioLock.Release();
+        Task pending;
+        lock (_gate) pending = _pendingIo;
+        return pending;
     }
 
     public static string FormatTypeLabel(HistoryEventType type) => type switch
@@ -277,23 +272,18 @@ public sealed class HistoryStore : IDisposable
         }
     }
 
-    private async Task AppendLineAsync(HistoryEntry entry)
+    private async Task QueueAppendAfterAsync(Task previous, HistoryEntry entry)
     {
+        try { await previous.ConfigureAwait(false); }
+        catch { /* Prior failure already isolated */ }
+
         if (string.IsNullOrWhiteSpace(_filePath)) return;
         try
         {
-            await _ioLock.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                string? dir = Path.GetDirectoryName(_filePath);
-                if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-                string line = JsonSerializer.Serialize(entry, HistoryJsonContext.Default.HistoryEntry) + Environment.NewLine;
-                await File.AppendAllTextAsync(_filePath, line, Encoding.UTF8).ConfigureAwait(false);
-            }
-            finally
-            {
-                _ioLock.Release();
-            }
+            string? dir = Path.GetDirectoryName(_filePath);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            string line = JsonSerializer.Serialize(entry, HistoryJsonContext.Default.HistoryEntry) + Environment.NewLine;
+            await File.AppendAllTextAsync(_filePath, line, Encoding.UTF8).ConfigureAwait(false);
         }
         catch
         {
@@ -301,32 +291,27 @@ public sealed class HistoryStore : IDisposable
         }
     }
 
-    private async Task RewriteFileAsync()
+    private async Task QueueRewriteAfterAsync(Task previous)
     {
+        try { await previous.ConfigureAwait(false); }
+        catch { /* Prior failure already isolated */ }
+
         if (string.IsNullOrWhiteSpace(_filePath)) return;
         try
         {
-            await _ioLock.WaitAsync().ConfigureAwait(false);
-            try
+            string? dir = Path.GetDirectoryName(_filePath);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+
+            List<HistoryEntry> snap;
+            lock (_gate) snap = [.. _entries];
+
+            var sb = new StringBuilder(snap.Count * 96);
+            foreach (HistoryEntry e in snap)
             {
-                string? dir = Path.GetDirectoryName(_filePath);
-                if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-
-                List<HistoryEntry> snap;
-                lock (_gate) snap = [.. _entries];
-
-                var sb = new StringBuilder(snap.Count * 96);
-                foreach (HistoryEntry e in snap)
-                {
-                    sb.AppendLine(JsonSerializer.Serialize(e, HistoryJsonContext.Default.HistoryEntry));
-                }
-
-                await File.WriteAllTextAsync(_filePath, sb.ToString(), Encoding.UTF8).ConfigureAwait(false);
+                sb.AppendLine(JsonSerializer.Serialize(e, HistoryJsonContext.Default.HistoryEntry));
             }
-            finally
-            {
-                _ioLock.Release();
-            }
+
+            await File.WriteAllTextAsync(_filePath, sb.ToString(), Encoding.UTF8).ConfigureAwait(false);
         }
         catch
         {
@@ -336,7 +321,21 @@ public sealed class HistoryStore : IDisposable
 
     public void Dispose()
     {
-        _disposed = true;
-        _ioLock.Dispose();
+        Task pending;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            pending = _pendingIo;
+        }
+
+        try
+        {
+            pending.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch
+        {
+            // Best-effort flush on shutdown.
+        }
     }
 }

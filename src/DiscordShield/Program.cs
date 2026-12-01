@@ -187,6 +187,7 @@ public static class Program
     public static int RunUiSmokeTest()
     {
         var settings = new AppSettings();
+        using var memoryHistory = new HistoryStore(filePath: null, loadExisting: false);
         using var form = new MainForm(
             settings,
             new CaptureExclusionService(),
@@ -194,7 +195,9 @@ public static class Program
             new UpworkAutomationHelper(),
             taskbarShield: new TaskbarShieldService(() => false, _ => true),
             initialPalette: DesignTokens.Dark,
-            autoRefreshOnShow: false);
+            autoRefreshOnShow: false,
+            historyStore: memoryHistory,
+            persistSettings: false);
 
         form.CreateControl();
         var sample = new[]

@@ -32,6 +32,8 @@ public sealed class MainForm : Form
     private readonly IAppUpdateService _updateService;
     private readonly WindowGuardEngine _guardEngine;
     private readonly bool _startMinimizedToTray;
+    private readonly string? _settingsPath;
+    private readonly bool _persistSettings;
 
     private AppSettings _settings;
     private ThemePalette _palette;
@@ -55,6 +57,7 @@ public sealed class MainForm : Form
     private readonly ContextMenuStrip _snoozeMenu;
 
     private bool _forceExit;
+    private bool _cleanedUp;
     private bool _hotkeyRegistered;
     private bool _isDraggingOrResizing;
     private bool _shownTrayHint;
@@ -67,6 +70,7 @@ public sealed class MainForm : Form
     private IntPtr _minimizeEndHook;
     private readonly Win32Interop.WinEventDelegate _winEventCallback;
     private CancellationTokenSource? _saveDebounceCts;
+    private bool _hasPendingSave;
     private FormWindowState _lastWindowState = FormWindowState.Normal;
 
     // Header & Tabs
@@ -177,7 +181,9 @@ public sealed class MainForm : Form
         IStartupRegistrationService? startupService = null,
         bool startMinimizedToTray = false,
         HistoryStore? historyStore = null,
-        IAppUpdateService? updateService = null)
+        IAppUpdateService? updateService = null,
+        string? settingsPath = null,
+        bool persistSettings = true)
     {
         _settings = settings;
         _captureService = captureService;
@@ -193,7 +199,15 @@ public sealed class MainForm : Form
         _palette = initialPalette ?? DesignTokens.SystemDefault();
         _autoRefreshOnShow = autoRefreshOnShow;
         _startMinimizedToTray = startMinimizedToTray;
+        _settingsPath = settingsPath;
+        _persistSettings = persistSettings;
         _winEventCallback = OnWinEventTriggered;
+
+        // Sync RunAtWindowsStartup with live HKCU Run key truth so toggling OFF works on the first click.
+        if (_startupService.IsEnabled())
+        {
+            _settings.RunAtWindowsStartup = true;
+        }
 
         Text = "ScreenShield";
         Size = new Size(1080, 740);
@@ -723,7 +737,7 @@ public sealed class MainForm : Form
 
         _chkMinimizeToTray = CreateSettingsToggle("Keep running in system tray when closed", _settings.MinimizeToTrayOnClose);
         _chkGlobalHotkey = CreateSettingsToggle("Quick show/hide shortcut (Ctrl + Shift + H)", _settings.EnableGlobalHotkey);
-        _chkRunAtStartup = CreateSettingsToggle("Start quietly in tray with Windows", _settings.RunAtWindowsStartup || _startupService.IsEnabled());
+        _chkRunAtStartup = CreateSettingsToggle("Start quietly in tray with Windows", _settings.RunAtWindowsStartup);
 
         shortcutGrid.Controls.Add(WrapWithHelp(_chkMinimizeToTray, "Clicking X hides ScreenShield into the tray by your clock instead of turning off protection."), 0, 0);
         shortcutGrid.Controls.Add(WrapWithHelp(_chkGlobalHotkey, "Press Ctrl + Shift + H from anywhere on your PC to instantly show or hide ScreenShield."), 1, 0);
@@ -778,7 +792,8 @@ public sealed class MainForm : Form
 
         _settingsPage.Controls.Add(settingsLayout);
 
-        RecordHistoryEvent(HistoryEventType.System, "ScreenShield", $"Started ({_updateService.CurrentVersion}) · Shield active · Taskbar guard ready.");
+        string initialShield = _settings.ExcludeWrapperFromCapture ? "Shield active" : "Shield paused";
+        RecordHistoryEvent(HistoryEventType.System, "ScreenShield", $"Started ({_updateService.CurrentVersion}) · {initialShield} · Taskbar guard ready.");
 
         _sentinelOverlay = new Panel
         {
@@ -836,8 +851,7 @@ public sealed class MainForm : Form
 
     private void OnUpworkScreenshotDetected(UpworkScreenshotEvent evt)
     {
-        if (IsDisposed || !IsHandleCreated) return;
-        BeginInvoke(() =>
+        SafeBeginInvoke(() =>
         {
             string tbState = _taskbarShield.IsTaskbarCurrentlyShielded ? "Taskbar hidden" : "Taskbar normal";
             string shieldState = IsSnoozed
@@ -851,6 +865,26 @@ public sealed class MainForm : Form
             RecordHistoryEvent(HistoryEventType.Screenshot, "Upwork", details, evt.DetectedAt);
             RefreshStatusLine();
         });
+    }
+
+    private void SafeBeginInvoke(Action action)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                if (!IsDisposed) action();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // Form closed concurrently.
+        }
+        catch (InvalidOperationException)
+        {
+            // Handle destroyed concurrently.
+        }
     }
 
     public void LoadCatalogSnapshot(IReadOnlyList<WindowSnapshot> windows, bool includeBrowserUia = false)
@@ -945,8 +979,15 @@ public sealed class MainForm : Form
         };
         if (sfd.ShowDialog(this) == DialogResult.OK)
         {
-            File.WriteAllText(sfd.FileName, ExportFilteredHistoryCsv());
-            RecordHistoryEvent(HistoryEventType.System, "Export", $"Exported {_visibleHistoryEntries.Count} row(s) to {Path.GetFileName(sfd.FileName)}");
+            try
+            {
+                File.WriteAllText(sfd.FileName, ExportFilteredHistoryCsv());
+                RecordHistoryEvent(HistoryEventType.System, "Export", $"Exported {_visibleHistoryEntries.Count} row(s) to {Path.GetFileName(sfd.FileName)}");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not save CSV file: {ex.Message}", "ScreenShield Export", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
     }
 
@@ -965,9 +1006,20 @@ public sealed class MainForm : Form
         _chkExcludeSelf.Checked = false;
         _suppressSettingsEvents = false;
 
-        _taskbarShield.RestoreOriginalState();
+        if (_taskbarShield.IsTaskbarCurrentlyShielded)
+        {
+            _taskbarShield.RestoreOriginalState();
+            _lastTaskbarShielded = false;
+            RecordHistoryEvent(HistoryEventType.Taskbar, "Windows Taskbar", "Restored to normal (protection snoozed)");
+        }
+        else
+        {
+            _taskbarShield.RestoreOriginalState();
+        }
+
         ApplyCaptureExclusionState();
         UpdateSnoozePillText();
+        RefreshStatusLine();
         _snoozeTimer.Start();
 
         int mins = Math.Max(1, (int)Math.Round(duration.TotalMinutes));
@@ -981,12 +1033,14 @@ public sealed class MainForm : Form
         _snoozeUntil = null;
         _snoozeTimer.Stop();
 
-        _settings.ExcludeWrapperFromCapture = _excludeStateBeforeSnooze || true;
+        _settings.ExcludeWrapperFromCapture = true;
         _suppressSettingsEvents = true;
         _chkExcludeSelf.Checked = _settings.ExcludeWrapperFromCapture;
         _suppressSettingsEvents = false;
 
         ApplyCaptureExclusionState();
+        RefreshStatusLine();
+        TriggerNativeGuardSweepAsync();
         RecordHistoryEvent(
             HistoryEventType.Snooze,
             "Protection",
@@ -1048,7 +1102,7 @@ public sealed class MainForm : Form
                 if (answer == DialogResult.Yes)
                 {
                     _btnCheckUpdate.Text = "Updating...";
-                    bool staged = await _updateService.DownloadAndApplyUpdateAsync(res.DownloadUrl);
+                    bool staged = await _updateService.DownloadAndApplyUpdateAsync(res.DownloadUrl, res.RemoteHashFull);
                     if (staged)
                     {
                         RecordHistoryEvent(HistoryEventType.Update, res.AssetName, "Update downloaded — restarting ScreenShield.");
@@ -1063,6 +1117,14 @@ public sealed class MainForm : Form
             else
             {
                 MessageBox.Show(res.Message, $"ScreenShield {_updateService.CurrentVersion}", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            RecordHistoryEvent(HistoryEventType.Update, "ScreenShield", $"Update error: {ex.Message}");
+            if (!IsDisposed)
+            {
+                MessageBox.Show($"Update failed: {ex.Message}", "ScreenShield Update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
         finally
@@ -1330,7 +1392,7 @@ public sealed class MainForm : Form
         ThemePalette next = DesignTokens.SystemDefault();
         if (next.IsDark != _palette.IsDark)
         {
-            BeginInvoke(() => ApplyTheme(next));
+            SafeBeginInvoke(() => ApplyTheme(next));
         }
     }
 
@@ -1526,9 +1588,29 @@ public sealed class MainForm : Form
             return;
         }
 
+        CleanupResources();
+        base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            CleanupResources();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    private void CleanupResources()
+    {
+        if (_cleanedUp) return;
+        _cleanedUp = true;
+
         UninstallWinEventHooks();
         _saveDebounceCts?.Cancel();
-        _saveDebounceCts?.Dispose();
+        _saveDebounceCts = null;
+        FlushPendingSettingsSaveSync();
         _screenshotWatcher.ScreenshotDetected -= OnUpworkScreenshotDetected;
         _screenshotWatcher.Dispose();
         SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
@@ -1554,7 +1636,6 @@ public sealed class MainForm : Form
         _helpPopover.Dispose();
         _toolTip.Dispose();
         _shieldIcon.Dispose();
-        base.OnFormClosing(e);
     }
 
     public AffinityResult ApplyCaptureExclusionState()
@@ -1618,6 +1699,7 @@ public sealed class MainForm : Form
     {
         if (Interlocked.Exchange(ref _refreshInFlight, 1) == 1) return;
 
+        AppSettings snap = _settings.Clone();
         _ = Task.Run(() =>
         {
             try
@@ -1625,19 +1707,20 @@ public sealed class MainForm : Form
                 IReadOnlyList<WindowSnapshot> windows = _windowInspector.GetTopLevelWindows();
                 IReadOnlyList<CatalogEntry> entries = ActiveCatalogService.BuildCatalog(
                     windows,
-                    _settings,
+                    snap,
                     Environment.ProcessId,
                     includeBrowserUiaTabs: true);
 
-                if (!IsDisposed && IsHandleCreated)
+                SafeBeginInvoke(() =>
                 {
-                    BeginInvoke(() =>
-                    {
-                        _allCatalogEntries = entries;
-                        UpdateTabCounts();
-                        RenderFilteredCatalog();
-                    });
-                }
+                    _allCatalogEntries = entries;
+                    UpdateTabCounts();
+                    RenderFilteredCatalog();
+                });
+            }
+            catch
+            {
+                // Ignore transient desktop enumeration errors during shutdown.
             }
             finally
             {
@@ -1696,10 +1779,21 @@ public sealed class MainForm : Form
                 MessageBoxButtons.OK,
                 fullyVerified ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
+        catch (Exception ex)
+        {
+            RecordHistoryEvent(HistoryEventType.Verify, "Capture Check", $"Verification failed: {ex.Message}");
+            if (!IsDisposed)
+            {
+                MessageBox.Show($"Verification failed: {ex.Message}", "ScreenShield — Check Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
         finally
         {
-            _sentinelOverlay.Visible = false;
-            _btnVerify.Enabled = true;
+            if (!IsDisposed)
+            {
+                _sentinelOverlay.Visible = false;
+                _btnVerify.Enabled = true;
+            }
         }
     }
 
@@ -1707,7 +1801,7 @@ public sealed class MainForm : Form
     {
         if (_isDraggingOrResizing || IsSnoozed || Interlocked.Exchange(ref _guardInFlight, 1) == 1) return;
 
-        AppSettings snap = _settings;
+        AppSettings snap = _settings.Clone();
         _ = Task.Run(() =>
         {
             try
@@ -1722,10 +1816,11 @@ public sealed class MainForm : Form
 
                 _taskbarShield.ApplyTaskbarShield(eval.ShouldHideTaskbar);
 
-                if (!IsDisposed && IsHandleCreated)
-                {
-                    BeginInvoke(() => ApplyGuardEvaluationOnUi(eval, desktop.Windows, snap));
-                }
+                SafeBeginInvoke(() => ApplyGuardEvaluationOnUi(eval, desktop.Windows, snap));
+            }
+            catch
+            {
+                // Ignore transient errors during shutdown or UAC desktop transitions.
             }
             finally
             {
@@ -1831,20 +1926,29 @@ public sealed class MainForm : Form
         if (prevHotkey != _settings.EnableGlobalHotkey)
             RecordHistoryEvent(HistoryEventType.Setting, "Global Hotkey", $"{OnOff(prevHotkey)} -> {OnOff(_settings.EnableGlobalHotkey)}");
 
-        if (prevStartup != _settings.RunAtWindowsStartup)
+        if (prevStartup != _settings.RunAtWindowsStartup || _startupService.IsEnabled() != _settings.RunAtWindowsStartup)
         {
             bool ok = _startupService.SetEnabled(_settings.RunAtWindowsStartup);
+            if (!ok)
+            {
+                _settings.RunAtWindowsStartup = prevStartup;
+                _suppressSettingsEvents = true;
+                _chkRunAtStartup.Checked = prevStartup;
+                _suppressSettingsEvents = false;
+            }
+
             RecordHistoryEvent(
                 HistoryEventType.Setting,
                 "Windows Startup",
                 _settings.RunAtWindowsStartup
                     ? (ok ? "Enabled (quiet tray launch)" : "Failed to register startup entry")
-                    : "Disabled");
+                    : (ok ? "Disabled" : "Failed to remove startup entry"));
         }
 
         if (!_settings.AlwaysHideTaskbarWhenBlockedOpen)
         {
             _taskbarShield.RestoreOriginalState();
+            _lastTaskbarShielded = false;
         }
 
         _guardEngine.ResetCooldowns();
@@ -1857,6 +1961,12 @@ public sealed class MainForm : Form
 
     public void InstantShowFromTray()
     {
+        if (IsDisposed) return;
+        if (Opacity < 1)
+        {
+            Opacity = 1;
+        }
+
         if (!Visible)
         {
             Show();
@@ -1961,22 +2071,70 @@ public sealed class MainForm : Form
         return row;
     }
 
+    private AppSettings BuildPersistableSettingsSnapshot()
+    {
+        AppSettings snap = _settings.Clone();
+        if (IsSnoozed)
+        {
+            // Never permanently save temporary Snooze pause state to disk.
+            snap.ExcludeWrapperFromCapture = _excludeStateBeforeSnooze;
+        }
+
+        return snap;
+    }
+
+    private void FlushPendingSettingsSaveSync()
+    {
+        if (!_persistSettings || !_hasPendingSave) return;
+        _hasPendingSave = false;
+        try
+        {
+            BuildPersistableSettingsSnapshot().Save(_settingsPath);
+        }
+        catch
+        {
+            // Best-effort flush on exit.
+        }
+    }
+
     private void ScheduleDebouncedSave()
     {
-        _saveDebounceCts?.Cancel();
-        _saveDebounceCts?.Dispose();
+        if (!_persistSettings) return;
+
+        _hasPendingSave = true;
+        CancellationTokenSource? prev = _saveDebounceCts;
         var cts = new CancellationTokenSource();
         _saveDebounceCts = cts;
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch { }
+        }
+
+        AppSettings snap = BuildPersistableSettingsSnapshot();
+        string? targetPath = _settingsPath;
+
         _ = Task.Run(async () =>
         {
             try
             {
                 await Task.Delay(120, cts.Token).ConfigureAwait(false);
-                await _settings.SaveAsync().ConfigureAwait(false);
+                await snap.SaveAsync(targetPath).ConfigureAwait(false);
+                if (ReferenceEquals(_saveDebounceCts, cts))
+                {
+                    _hasPendingSave = false;
+                }
             }
             catch (OperationCanceledException)
             {
                 // Coalesced by a newer save request.
+            }
+            catch
+            {
+                // Best-effort persistence; never crash UI on transient I/O lock.
+            }
+            finally
+            {
+                cts.Dispose();
             }
         });
     }
@@ -2016,7 +2174,7 @@ public sealed class MainForm : Form
         if (_txtLog.IsDisposed) return;
         if (_txtLog.InvokeRequired)
         {
-            _txtLog.BeginInvoke(() => AppendLog(message));
+            SafeBeginInvoke(() => AppendLog(message));
             return;
         }
 

@@ -64,7 +64,7 @@ public static class ActionRegistry
         AppAction.FilterHistoryCategory => new(action, "History Toolbar", "Click All/Screenshots/Guard/Changes pill", "—", "Filter history table by event category and search text"),
         AppAction.ExportHistoryCsv => new(action, "History Toolbar", "Click Export CSV", "—", "Export filtered/sorted history table to RFC 4180 CSV"),
         AppAction.SnoozeProtection => new(action, "TopBar / Tray", "Click Snooze -> 15m/30m/1h", "—", "Temporarily pause shield with live countdown and automatic re-arm"),
-        AppAction.CheckForUpdates => new(action, "Settings / Tray", "Click Check Update", "—", "Check GitHub v2.1.0 release digest against running exe and hot-swap if newer"),
+        AppAction.CheckForUpdates => new(action, "Settings / Tray", "Click Check Update", "—", "Check latest GitHub release digest against running exe and hot-swap if newer"),
         AppAction.SearchCatalog => new(action, "Toolbar Input", "Type in search box", "Ctrl+F", "Filter active apps and sites in real time"),
         AppAction.RefreshCatalog => new(action, "TopBar / Key", "Click Refresh", "F5", "Refresh active desktop apps and browser tabs off UI thread"),
         AppAction.ToggleItemBlocked => new(action, "List Row", "Double-click row or press Enter", "Enter", "Toggle single app/site between Allowed and Blocked"),

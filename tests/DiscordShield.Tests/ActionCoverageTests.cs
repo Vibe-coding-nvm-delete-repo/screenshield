@@ -50,7 +50,8 @@ public sealed class ActionCoverageTests
                 taskbarShield: fakeTaskbar,
                 initialPalette: DesignTokens.Dark,
                 historyStore: historyStore,
-                updateService: fakeUpdater);
+                updateService: fakeUpdater,
+                persistSettings: false);
             form.CreateControl();
 
             var sampleWindows = new[]
@@ -103,7 +104,7 @@ public sealed class ActionCoverageTests
             results[AppAction.CheckForUpdates] = Benchmark(AppAction.CheckForUpdates, 20, () =>
             {
                 _ = form.CheckForUpdatesAsync().GetAwaiter().GetResult();
-            }, "Parse GitHub v2.1.0 release digest vs running exe SHA-256");
+            }, "Parse latest GitHub release digest vs running exe SHA-256");
 
             form.SelectTab(ShieldFilterTab.All);
 

@@ -63,13 +63,16 @@ public sealed class DesignTokensTests
         {
             try
             {
+                using var history = new HistoryStore(filePath: null, loadExisting: false);
                 using var form = new MainForm(
                     new AppSettings(),
                     new CaptureExclusionService(),
                     new Win32WindowInspector(),
                     new UpworkAutomationHelper(),
                     taskbarShield: new TaskbarShieldService(() => false, _ => true),
-                    initialPalette: DesignTokens.Dark);
+                    initialPalette: DesignTokens.Dark,
+                    historyStore: history,
+                    persistSettings: false);
                 form.CreateControl();
 
                 Assert.NotEmpty(form.InteractiveControls);
@@ -153,6 +156,7 @@ public sealed class DesignTokensTests
             try
             {
                 var capture = new CaptureExclusionService();
+                using var history = new HistoryStore(filePath: null, loadExisting: false);
                 using var form = new MainForm(
                     new AppSettings { ExcludeWrapperFromCapture = true },
                     capture,
@@ -160,7 +164,9 @@ public sealed class DesignTokensTests
                     new UpworkAutomationHelper(),
                     taskbarShield: new TaskbarShieldService(() => false, _ => true),
                     initialPalette: DesignTokens.Dark,
-                    autoRefreshOnShow: false);
+                    autoRefreshOnShow: false,
+                    historyStore: history,
+                    persistSettings: false);
 
                 form.Show();
                 form.Hide();

@@ -149,6 +149,7 @@ public sealed class CatalogAndTaskbarTests
             try
             {
                 var settings = new AppSettings { ProtectedProcessNames = [], BlockedDomains = [] };
+                using var history = new HistoryStore(filePath: null, loadExisting: false);
                 using var form = new DiscordShield.UI.MainForm(
                     settings,
                     new CaptureExclusionService(),
@@ -156,7 +157,9 @@ public sealed class CatalogAndTaskbarTests
                     new UpworkAutomationHelper(),
                     taskbarShield: new TaskbarShieldService(() => false, _ => true),
                     initialPalette: DiscordShield.UI.DesignTokens.Dark,
-                    autoRefreshOnShow: false);
+                    autoRefreshOnShow: false,
+                    historyStore: history,
+                    persistSettings: false);
                 form.CreateControl();
 
                 var windows = new[]
