@@ -1,0 +1,52 @@
+name: Build & Test macOS ScreenShield
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'macos/**'
+      - '.github/workflows/build-macos.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing GitHub Release tag (e.g. v2.1.1) to attach macOS DMG & ZIP'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show macOS & Swift toolchain versions
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Build, test, sign, and package Universal ScreenShield.app
+        run: |
+          chmod +x macos/scripts/build-macos-release.sh
+          bash macos/scripts/build-macos-release.sh
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScreenShield-macOS
+          path: |
+            macos/dist/ScreenShield-macOS.dmg
+            macos/dist/ScreenShield-macOS.zip
+
+      - name: Attach macOS DMG & ZIP to GitHub Release (if release_tag provided)
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.release_tag }}" \
+            macos/dist/ScreenShield-macOS.dmg \
+            macos/dist/ScreenShield-macOS.zip \
+            --clobber

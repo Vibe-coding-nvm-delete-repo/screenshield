@@ -4,37 +4,37 @@
 
 | Action | Door | Shortcut | Median (ms) | P95 (ms) | Notes |
 |---|---|---|---:|---:|---|
-| `SwitchTabAll` | Tab Bar / Key | `Ctrl+1` | 0.030 | 0.123 | Zero-allocation tab switch + list render |
-| `SwitchTabAllowed` | Tab Bar / Key | `Ctrl+2` | 0.027 | 0.189 | Filter to auto-accepted apps/sites |
-| `SwitchTabBlocked` | Tab Bar / Key | `Ctrl+3` | 0.023 | 0.091 | Filter to blocked apps/sites |
-| `SwitchTabHistory` | Tab Bar / Key | `Ctrl+4` | 0.021 | 0.121 | Switch to persistent sortable History table |
-| `SwitchTabSettings` | Tab Bar / Key | `Ctrl+5` | 0.029 | 0.172 | Toggle inline settings sheet |
+| `SwitchTabAll` | Tab Bar / Key | `Ctrl+1` | 0.024 | 0.034 | Zero-allocation tab switch + list render |
+| `SwitchTabAllowed` | Tab Bar / Key | `Ctrl+2` | 0.024 | 0.121 | Filter to auto-accepted apps/sites |
+| `SwitchTabBlocked` | Tab Bar / Key | `Ctrl+3` | 0.043 | 0.208 | Filter to blocked apps/sites |
+| `SwitchTabHistory` | Tab Bar / Key | `Ctrl+4` | 0.046 | 0.198 | Switch to persistent sortable History table |
+| `SwitchTabSettings` | Tab Bar / Key | `Ctrl+5` | 0.025 | 0.102 | Toggle inline settings sheet |
 | `SortHistoryTable` | History Header | `—` | 0.001 | 0.005 | Sort persistent history table by column asc/desc |
-| `FilterHistoryCategory` | History Toolbar | `—` | 0.001 | 0.005 | Filter history table by All/Screenshots/Guard/Changes |
+| `FilterHistoryCategory` | History Toolbar | `—` | 0.001 | 0.004 | Filter history table by All/Screenshots/Guard/Changes |
 | `ExportHistoryCsv` | History Toolbar | `—` | 0.017 | 0.021 | Serialize filtered history rows to RFC 4180 CSV |
-| `SnoozeProtection` | TopBar / Tray | `—` | 4.544 | 14.180 | Timed snooze countdown + automatic re-arm |
-| `CheckForUpdates` | Settings / Tray | `—` | 0.855 | 3.254 | Parse latest GitHub release digest vs running exe SHA-256 |
+| `SnoozeProtection` | TopBar / Tray | `—` | 2.908 | 16.984 | Timed snooze countdown + automatic re-arm |
+| `CheckForUpdates` | Settings / Tray | `—` | 1.200 | 2.434 | Parse latest GitHub release digest vs running exe SHA-256 |
 | `SearchCatalog` | Toolbar Input | `Ctrl+F` | 0.001 | 0.001 | Real-time substring filter across apps & sites |
-| `RefreshCatalog` | TopBar / Key | `F5` | 0.004 | 0.008 | Rebuild catalog snapshot & update tab counts |
-| `ToggleItemBlocked` | List Row | `Enter` | 0.434 | 0.721 | 1-click Block/Allow toggle + async save |
-| `BulkBlockSelected` | Toolbar Button | `—` | 0.001 | 0.002 | Bulk-add multiple apps/sites to Blocked |
-| `BulkAllowSelected` | Toolbar Button | `—` | 0.000 | 0.001 | Bulk-remove multiple apps/sites from Blocked |
-| `AddCustomSite` | Toolbar Input | `—` | 0.372 | 1.151 | Normalize domain + add to Blocked + async save |
-| `ToggleCaptureShield` | TopBar / Tray / Key | `Ctrl+Shift+S` | 0.393 | 0.610 | Real Win32 SetWindowDisplayAffinity + readback + async save |
+| `RefreshCatalog` | TopBar / Key | `F5` | 0.006 | 0.012 | Rebuild catalog snapshot & update tab counts |
+| `ToggleItemBlocked` | List Row | `Enter` | 0.677 | 2.278 | 1-click Block/Allow toggle + async save |
+| `BulkBlockSelected` | Toolbar Button | `—` | 0.001 | 0.001 | Bulk-add multiple apps/sites to Blocked |
+| `BulkAllowSelected` | Toolbar Button | `—` | 0.001 | 0.001 | Bulk-remove multiple apps/sites from Blocked |
+| `AddCustomSite` | Toolbar Input | `—` | 0.319 | 0.565 | Normalize domain + add to Blocked + async save |
+| `ToggleCaptureShield` | TopBar / Tray / Key | `Ctrl+Shift+S` | 0.677 | 1.654 | Real Win32 SetWindowDisplayAffinity + readback + async save |
 | `ToggleTaskbarShield` | Settings / Guard | `—` | 0.000 | 0.000 | Idempotent SHAppBarMessage(ABS_AUTOHIDE) state transition |
-| `ToggleRunAtStartup` | Settings Tab | `—` | 0.027 | 0.048 | Write/remove HKCU Run key (--minimized) |
+| `ToggleRunAtStartup` | Settings Tab | `—` | 0.031 | 0.038 | Write/remove HKCU Run key (--minimized) |
 | `VerifyCaptureNow` | TopBar / Tray / Key | `Ctrl+Shift+V` | — | — | Requires unlocked interactive desktop DC (Win32 error 6 in non-interactive runner); pixel scanner unit-tested separately |
-| `SaveSettings` | Settings Tab | `—` | 0.352 | 0.503 | Normalize + serialized async JSON write |
-| `CopyActivityLog` | Settings Tab | `—` | 5.266 | 7.677 | Copy full timestamped activity log to clipboard |
-| `ClearActivityLog` | Settings Tab | `—` | 0.001 | 0.001 | Clear visible activity log entries |
-| `ToggleWindowVisibility` | Tray | `Ctrl+Shift+H` | 3.497 | 9.464 | Instant single-click show/hide via ShowWindow + SetForegroundWindow |
-| `MinimizeToTrayOnClose` | Window Event | `Alt+F4` | 3.497 | 9.464 | Cancels FormClosing and hides to system tray |
+| `SaveSettings` | Settings Tab | `—` | 0.440 | 0.532 | Normalize + serialized async JSON write |
+| `CopyActivityLog` | Settings Tab | `—` | 6.841 | 118.746 | Copy full timestamped activity log to clipboard |
+| `ClearActivityLog` | Settings Tab | `—` | 0.001 | 0.004 | Clear visible activity log entries |
+| `ToggleWindowVisibility` | Tray | `Ctrl+Shift+H` | 3.015 | 7.880 | Instant single-click show/hide via ShowWindow + SetForegroundWindow |
+| `MinimizeToTrayOnClose` | Window Event | `Alt+F4` | 3.015 | 7.880 | Cancels FormClosing and hides to system tray |
 | `ExitApplication` | Tray / Window | `—` | — | — | Not timed in-loop: exits message loop; taskbar restoration verified in TaskbarShieldService tests |
-| `GlobalHotkeyToggle` | Win32 WM_HOTKEY | `Ctrl+Shift+H` | 3.524 | 5.433 | WM_HOTKEY invokes ToggleWindowVisibility |
-| `NativeGuardEvaluate` | Background Timer | `—` | 0.001 | 0.002 | Pure guard evaluation across apps + browser sites |
+| `GlobalHotkeyToggle` | Win32 WM_HOTKEY | `Ctrl+Shift+H` | 3.208 | 4.851 | WM_HOTKEY invokes ToggleWindowVisibility |
+| `NativeGuardEvaluate` | Background Timer | `—` | 0.002 | 0.003 | Pure guard evaluation across apps + browser sites |
 | `NativeGuardMinimizeApp` | Guard Action | `—` | 0.000 | 0.000 | Win32 ShowWindow(SW_MINIMIZE) guard path |
 | `NativeGuardMoveToSecondary` | Guard Action | `—` | 0.000 | 0.000 | Win32 IsZoomed + SW_RESTORE + SetWindowPos guard path |
-| `NativeGuardPauseUpwork` | Guard Action | `—` | 0.000 | 0.000 | UI Automation Upwork Stop/Pause lookup |
-| `AffinityWatchdogCheck` | Timer | `—` | 0.000 | 0.001 | Real Win32 GetWindowDisplayAffinity readback |
-| `SystemThemeSync` | System Event | `—` | 0.218 | 0.755 | Switch full Light/Dark palette + Win11 DWM chrome |
+| `NativeGuardPauseUpwork` | Guard Action | `—` | 0.000 | 0.001 | UI Automation Upwork Stop/Pause lookup |
+| `AffinityWatchdogCheck` | Timer | `—` | 0.001 | 0.001 | Real Win32 GetWindowDisplayAffinity readback |
+| `SystemThemeSync` | System Event | `—` | 0.353 | 1.295 | Switch full Light/Dark palette + Win11 DWM chrome |
 | `CliSelfTest` | CLI Flag | `—` | 0.000 | 0.000 | CLI verdict computation; live BitBlt requires unlocked desktop |

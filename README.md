@@ -1,38 +1,55 @@
-# ScreenShield — Minimalist Windows Privacy Shield for Any App or Website
+# ScreenShield - Minimalist Privacy Shield for Windows & macOS
 
-A fast, minimalist `.NET 8` Windows 10/11 desktop app that lets you manage **all active desktop apps and browser websites** in 4 clean tabs (`All Apps & Sites` | `Allowed` | `Blocked` | `Settings`), protect blocked items when Upwork Time Tracker is running, and automatically hide the Windows taskbar (`SHAppBarMessage` `ABS_AUTOHIDE`) so blocked app icons never leak into screenshots.
+Fast, native desktop privacy shield for **Windows 10/11** (`.NET 8`) and **macOS 13+** (Universal Swift/SwiftUI for Apple Silicon & Intel) that lets you manage **all active desktop apps and browser websites** in 5 clean tabs (`All Apps & Sites` | `Allowed` | `Blocked` | `History` | `Settings`), protect blocked items when Upwork Time Tracker is running, and automatically hide the Windows taskbar or macOS Dock so blocked app icons never leak into screenshots.
+
+---
+
+## Downloads (Latest Release)
+
+- **macOS (Apple Silicon + Intel, macOS 13+):**
+  - [ScreenShield-macOS.dmg](https://github.com/Vibe-coding-nvm-delete-repo/screenshield/releases/latest/download/ScreenShield-macOS.dmg) (drag `ScreenShield.app` into Applications)
+  - [ScreenShield-macOS.zip](https://github.com/Vibe-coding-nvm-delete-repo/screenshield/releases/latest/download/ScreenShield-macOS.zip)
+- **Windows 10/11 (x64):**
+  - [ScreenShield.exe](https://github.com/Vibe-coding-nvm-delete-repo/screenshield/releases/latest/download/ScreenShield.exe) (Standalone, no .NET install required)
+  - [ScreenShield-Lite.exe](https://github.com/Vibe-coding-nvm-delete-repo/screenshield/releases/latest/download/ScreenShield-Lite.exe) (432 KB, requires .NET 8 Desktop Runtime)
+
+> **macOS first-open note (unsigned/ad-hoc build):** Because ScreenShield is distributed directly from GitHub without a paid Apple Developer ID notarization certificate, macOS Gatekeeper may show a one-time warning on first launch. Open `ScreenShield.app` by **Right-clicking -> Open** (or **System Settings -> Privacy & Security -> Open Anyway**), or run:
+> ```bash
+> xattr -cr /Applications/ScreenShield.app
+> ```
 
 ---
 
 ## How It Works
 
-1. **4-Tab Minimalist Workflow**
-   - **`All Apps & Sites`**: Automatically lists every currently open desktop application (via native Win32 `CreateToolhelp32Snapshot` + `EnumWindows`) and every open browser tab/site (Chrome, Edge, Brave, Firefox, Opera, Vivaldi, Arc).
+1. **5-Tab Workflow (Windows & macOS)**
+   - **`All Apps & Sites`**: Automatically lists open desktop apps and browser tabs/sites (Chrome, Safari, Arc, Edge, Brave, Firefox, Opera, Vivaldi).
    - **`Allowed`**: Any app or site **not** in `Blocked` is automatically `Allowed`.
-   - **`Blocked`**: Check 1 or many rows to **Block Selected** (bulk add) or **Allow Selected** (bulk remove), double-click any row to toggle in `< 1 ms`, or type any custom domain (`whatsapp.com`, `discord.com`, etc.) into **`+ Block Site`**.
-   - **`Settings`**: Inline settings sheet (zero modal popups) with Light & Dark system theme sync and Windows 11 rounded DWM chrome.
-2. **Windows Taskbar Auto-Hide Shield**
-   - Whenever a blocked app or site is open while protection is active, ScreenShield calls Windows' official `SHAppBarMessage(ABM_SETSTATE, ABS_AUTOHIDE)` so the bottom taskbar slides out of sight (preventing blocked app icons on the taskbar from appearing in screenshots).
-   - On close/exit or when no blocked items are open, ScreenShield **always restores** your original Windows taskbar setting.
+   - **`Blocked`**: 1-click inline toggle switches, bulk **Block Selected** / **Allow Selected**, or type any custom domain (`whatsapp.com`, `discord.com`, etc.) into **`+ Block Site`**.
+   - **`History`**: Persistent, sortable log of Upwork screenshots, guard actions, Dock/Taskbar transitions, snoozes, and settings changes with RFC 4180 CSV export.
+   - **`Settings`**: Guard modes (`Warn`, `Auto-Minimize / Hide App`, `2nd Screen`, `Pause Upwork`), Timed Snooze (`15m / 30m / 1h`), global show/hide hotkey (`Ctrl+Shift+H` on Windows, `Cmd+Shift+H` on macOS), Start at Login, and GitHub release update check.
+2. **Taskbar (Windows) & Dock (macOS) Auto-Hide Shield**
+   - Automatically hides the Windows taskbar (`SHAppBarMessage` `ABS_AUTOHIDE`) or macOS Dock (`CoreDockSetAutoHideEnabled` with `System Events` fallback) while any blocked app or site is open or minimized, and **always restores** your original setting on clear, snooze, or exit.
 3. **Zero-Injection Screenshot Exclusion for ScreenShield Itself**
-   - ScreenShield sets `SetWindowDisplayAffinity(Handle, WDA_EXCLUDEFROMCAPTURE)` (`0x11`) on its own window so Upwork screenshots never even see ScreenShield.
+   - Windows: `SetWindowDisplayAffinity(Handle, WDA_EXCLUDEFROMCAPTURE)` (`0x11`).
+   - macOS: `NSWindow.sharingType = .none`.
 
 ---
 
-## Build, Test, and Action Latency Table
+## Build & Test
 
+### Windows
 ```powershell
-# Build Release executable (ScreenShield.exe)
 dotnet build -c Release
-
-# Run full test suite (WCAG contrast, hit sizes, TaskbarShield, Catalog, ActionCoverage + timings)
-dotnet test
-
-# Run standalone CLI screenshot self-test:
-#   exit 0 = proven excluded on unlocked desktop
-#   exit 2 = affinity readback verified (0x11), desktop capture unavailable
-#   exit 1 = failed
+dotnet test -c Release
 dotnet run --project src/DiscordShield/DiscordShield.csproj -- --self-test
 ```
 
-Measured latencies for every action are auto-generated by `ActionCoverageTests` into [docs/every-action.md](docs/every-action.md).
+### macOS
+```bash
+cd macos
+swift test
+bash scripts/build-macos-release.sh
+```
+
+Measured Windows action latencies are auto-generated by `ActionCoverageTests` into [docs/every-action.md](docs/every-action.md).
